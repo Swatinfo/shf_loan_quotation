@@ -59,6 +59,7 @@
                             <th>Role</th>
                             <th>Slug</th>
                             <th>Description</th>
+                            <th class="num">Level</th>
                             <th class="num">Advisor</th>
                             <th class="num">Users</th>
                             <th class="num">Type</th>
@@ -71,6 +72,7 @@
                                 <td class="rl-name">{{ $role->name }}</td>
                                 <td><code class="rl-slug">{{ $role->slug }}</code></td>
                                 <td class="rl-desc">{{ $role->description ?: '—' }}</td>
+                                <td class="num">{{ $role->hierarchy_level ? 'L'.$role->hierarchy_level : '—' }}</td>
                                 <td class="num">
                                     @if ($role->can_be_advisor)
                                         <span class="badge green">Yes</span>
@@ -96,7 +98,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="7" class="rl-empty">No roles defined.</td>
+                                <td colspan="8" class="rl-empty">No roles defined.</td>
                             </tr>
                         @endforelse
                     </tbody>
@@ -121,6 +123,10 @@
                         @if ($role->description)
                             <div class="rl-m-desc">{{ $role->description }}</div>
                         @endif
+                        <div class="rl-m-row">
+                            <span class="k">Level</span>
+                            <span class="v">{{ $role->hierarchy_level ? 'L'.$role->hierarchy_level : '—' }}</span>
+                        </div>
                         <div class="rl-m-row">
                             <span class="k">Advisor</span>
                             <span class="v">

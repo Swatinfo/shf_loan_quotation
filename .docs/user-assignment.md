@@ -40,6 +40,14 @@ This protects in-flight loans from later role config changes. Admins can reshuff
    - `office_employee` → `findOfficeEmployeeForLoan()`
 3. Fallback: null (stage shows as assignable but unassigned)
 
+### Manual-assignment-only roles (2026-11-04)
+
+`Role::MANUAL_ASSIGNMENT_ONLY_SLUGS = ['client_service_executive', 'managing_director']` are **never auto-assigned**: `LoanStageService::findBestAssignee()` removes them from the stage's eligible roles before any priority runs (even where Loan Settings makes them eligible). A Client Service Executive receives stage work only by manual assignment / transfer; a Managing Director only by escalation (see `workflow-developer.md` → Escalation ladder).
+
+### Eligible-user lists (manual assign / transfer)
+
+The eligible-user picker for a stage filters branch-based roles (`Role::BRANCH_SUPERVISOR_SLUGS` + `loan_advisor` + `client_service_executive`) with `User::coveringBranch($loan->branch_id)`: users attached to the loan's branch via `user_branches`, **Zonal Heads of the branch's zone**, **Regional Heads of the zone's region**, and all-branch roles. Office employees are filtered by the loan's bank. For task-owner stages CSE is listed only when Loan Settings has `client_service_executive` in that stage's `default_role` (the hierarchy seeder adds ZH/RH/CSE wherever `branch_manager` is eligible).
+
 ## Role resolution — which role for a stage?
 
 `resolveStageRole(stageKey, bankId)` priority:
@@ -97,7 +105,7 @@ Resolution prefers the most-specific match and walks up the location hierarchy i
 4. Logs activity
 5. Touches `loan.updated_at` so the list reorders
 
-Transfer is on the stage-update action routes (`POST /loans/{loan}/stages/{stageKey}/transfer`), requires both `manage_loan_stages` and `transfer_loan_stages` permissions.
+Transfer is on the stage-update action routes (`POST /loans/{loan}/stages/{stageKey}/transfer`), requires both `manage_loan_stages` and `transfer_loan_stages` permissions; the transfer UI is shown via `User::canTransferLoanStages()`. `transfer_loan_stages` is not held by office_employee / bank_employee (removed 2026-11-04 — the UI had always hidden it for them).
 
 ## Stage-specific multi-phase transfers
 
@@ -116,7 +124,7 @@ Each action endpoint reads current phase from `stage_assignments.notes`, does th
 
 - **Never hardcode** users to stages. Always go through the snapshot or resolver.
 - **After changing role/user defaults**: config saves now **auto-propagate** onto eligible loans — **eligible = every loan whose `status != 'completed'`** (active, on_hold, rejected, cancelled, and disbursed-but-open all qualify; only completed is skipped). `saveProductStages` (product-scoped), `saveMasterStages` (Stage Master, all eligible), and the **"Sync Settings"** button (`POST loan-settings.sync-stage-config` → `propagateConfigToAllEligibleLoans()`, per-product) all call `LoanStageService::propagateConfigToEligibleLoans()`, which rebuilds `workflow_config` and re-points open stage owners **that are still on their auto-resolved default** (manual transfers preserved), notifying the new owner. Rejected/cancelled loans usually have no in_progress stages (re-point is a no-op) but their snapshot is refreshed for a later reactivation.
-- **When a user is deactivated**: their assigned stages are not automatically reassigned. A BM / BDH must transfer each. Adding an auto-reassignment on `is_active=false` would be a reasonable feature to add in the future.
+- **When a user is deactivated**: their assigned stages are not automatically reassigned. A Branch Head (or anyone above with `transfer_loan_stages` on the loan) must transfer each. Adding an auto-reassignment on `is_active=false` would be a reasonable feature to add in the future.
 
 ## See also
 

@@ -4,6 +4,23 @@ Patterns and corrections captured during development. Review at session start.
 
 ---
 
+## Org hierarchy: MD/CSE, Region/Zone, permission-only access (2026-11-04)
+
+- **Prove access parity with a snapshot, not by reasoning.** `php artisan hierarchy:access-snapshot` (before → change → `--compare`) caught nothing on the live DB but its tests caught a real gap: a fresh install grants `reject_loan` to `loan_advisor` (live had it removed by hand). When a hard-coded role check is dropped in favour of the permission alone, the seeder's first run must REVOKE that permission from roles that never passed the old check — otherwise behaviour differs per database.
+- **Zone membership ≠ scope.** Everyone is attached to a zone as a label; only the `zonal_head` / `regional_head` roles turn zone / region membership into branch scope (`User::teamBranchIds`). Otherwise a Branch Head in Saurashtra would see every Saurashtra branch.
+- **Seeder defaults only on first creation** (grants for a new permission / new role, first-run marker = `view_team_loans`), structural data every run — so re-running never undoes the permission matrix.
+- **Seeder via migration**: the last migration calls the seeder so `php artisan migrate` can never leave the permission-driven code without its grants.
+- **Ad-hoc `artisan migrate` in a php -r script is dangerous**: switching `database.default` to sqlite at runtime did not redirect a migration that names its own connection (`push_subscriptions` → mysql). Never run migrations outside the test harness / the real target.
+- **Windows Python rewrites LF→CRLF** with plain `open(..,'w')`; always pass `newline=''` (or use the Edit tool). The Bash tool's heredocs also collapse `\\` — write scripts with the Write tool when they contain PHP namespaces.
+- **Route middleware can mask the controller check in tests**: a "forbidden" test passed because `permission:edit_loan` blocked first. Assert the controller's error message (or grant the route permission) so the test exercises the rule it names.
+- **Test PHP ini**: FlyEnv upgraded 8.4.24 → 8.4.27; `.scratch/php-test.ini` `extension_dir` must point at the current version folder.
+
+## Role hierarchy: Zonal/Regional Head + label renames (2026-10-30)
+
+- **Adding a supervisor role = hunt every hard-coded role list.** `['branch_manager','bdh']` was literal in ~25 places (models' `scopeVisibleTo`/`isEditableBy`, controllers, services, Blade, `user-form.js`). Now centralised in `Role::BRANCH_SUPERVISOR_SLUGS` + `User::isBranchSupervisor()`; new branch-scoped checks must use those, never a literal pair. Spread `...Role::BRANCH_SUPERVISOR_SLUGS` into `whereIn` lists.
+- **Rename labels, never slugs.** Display names live in `roles.name` (migration) + `Role::gujaratiLabels()` + hard-coded Blade text; slugs, stored escalation levels (`bm`/`bdh`) and action keys stay put so data, permissions and stage configs keep working. Data headers (disbursement-data Excel `Loan Advisor`) are NOT UI labels — keep them or old templates break.
+- **BDH-only vs supervisor**: when widening role checks, keep the top-level-only powers (DME change, quotation creator, management report, nav extras) on `bdh` alone — check each `hasAnyRole([... 'bdh'])` site individually instead of bulk-replacing.
+
 ## Partial disbursement lifecycle + payout/reconcile rules + payout purge (2026-10-28)
 
 - **Lifecycle**: any saved money now completes the disbursement stage (partial too) and opens OTC Clearance; the form warns below target. New stored status `partial_completed` (all OTC settled, below target, not declared full) replaced the derived `isPartiallyCompleted()`; a new pending cheque reopens OTC (`reopenOtcForPendingCheque`, re-notifies the assignee) → `partial_disbursed`. Mark Full sets `loan_amount` = saved gross (entries + PF + admin), original kept. Status lists that were hard-coded `['active','partial_disbursed','on_hold']` now use `[...IN_FLIGHT_STATUSES, STATUS_ON_HOLD]` — grep for literal status arrays when adding a status.

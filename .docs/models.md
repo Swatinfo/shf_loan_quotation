@@ -1,6 +1,6 @@
 # Models
 
-34 Eloquent models in `app/Models/`. Traits, casts, relationships, and key methods per model.
+36 Eloquent models in `app/Models/` (incl. `Region` + `Zone`, 2026-11-04). Traits, casts, relationships, and key methods per model.
 
 For table-level definitions (columns, FKs, indexes) see `.claude/database-schema.md`.
 
@@ -13,6 +13,7 @@ For table-level definitions (columns, FKs, indexes) see `.claude/database-schema
 | `HasFactory` | Laravel | Factory support (only User currently has a factory) |
 | `Impersonate` | lab404/laravel-impersonate | Impersonation methods on User |
 | `Notifiable` | Laravel | Notification system (used by User) |
+| `HasHierarchyAccess` | `App\Traits` | User only — `zones()` / `regions()` relations, hierarchy scope (`teamBranchIds()` etc.) and every permission-driven capability check (`canViewLoan()`, `canRejectLoan()`, …) |
 
 ## By domain
 
@@ -20,15 +21,19 @@ For table-level definitions (columns, FKs, indexes) see `.claude/database-schema
 
 **User** — extends `Authenticatable`. Uses `HasFactory`, `HasPushSubscriptions` (NotificationChannels\WebPush), `Impersonate`, `Notifiable`. Fillable: `name`, `email`, `password`, `is_active`, `created_by`, `phone`, `employee_id`, `default_branch_id`, `task_bank_id`. Casts: `email_verified_at => datetime`, `password => hashed`, `is_active => boolean`.
 
-Relationships: `roles`, `userPermissions`, `branches` (pivot `user_branches` with only `is_default_office_employee`), `defaultBranch`, `taskBank`, `employerBanks` (pivot `bank_employees` with `is_default`, `location_id`), `locations`, `creator`, `createdUsers`.
+Relationships: `roles`, `userPermissions`, `branches` (pivot `user_branches` with only `is_default_office_employee`), `defaultBranch`, `taskBank`, `employerBanks` (pivot `bank_employees` with `is_default`, `location_id`), `locations`, `creator`, `createdUsers`, `zones` (pivot `user_zones`), `regions` (pivot `user_regions`) — the last two from trait `HasHierarchyAccess`.
 
-Key methods: `hasRole(slug)`, `hasAnyRole([slugs])`, `isSuperAdmin()`, `isAdmin()`, `isBankEmployee()`, `isLoanAdvisor()`, `hasWorkflowRole()`, `canCreateLoans()`, `hasPermission(slug)` (delegates to `PermissionService`), `canImpersonate()`, `canBeImpersonated()`.
+Key methods: `hasRole(slug)`, `hasAnyRole([slugs])`, `isSuperAdmin()`, `isAdmin()`, `isBankEmployee()`, `isLoanAdvisor()`, `hasWorkflowRole()`, `canCreateLoans()`, `hasPermission(slug)` (delegates to `PermissionService`), `canImpersonate()`, `canBeImpersonated()`. `isBranchSupervisor()` (roles in `Role::BRANCH_SUPERVISOR_SLUGS`) is for workflow-role semantics only — never for access.
+
+Hierarchy scope (trait `HasHierarchyAccess`): `hierarchyLevel()` (max `roles.hierarchy_level`, 0 outside), `isAtLeastLevel(int)`, `seesAllBranches()` (`Role::ALL_BRANCH_SLUGS`), `teamBranchIds()` (all branches for super_admin/admin/MD/BDH; else own `user_branches` + zone branches for `zonal_head` + region-zone branches for `regional_head`; memoised, `forgetTeamScope()` resets), `isTeamBranch(?branchId)`, `teamUserIds()` (users in `user_branches` of any team branch), scope `coveringBranch($branchId)` (users attached to the branch, ZH of its zone, RH of its region, or all-branch roles).
+
+Capability checks (all permission driven; super_admin bypass): `canViewLoan($loan)`, `canViewTeamLoans()`, `canChangeLoanDme()`, `canRejectLoan()`, `canCancelOrReactivateLoan()`, `canOverrideSanctionStage()`, `canDecideEscalatedStage()`, `canResolveAnyQuery()`, `canActOnAnyStage()`, `canTransferLoanStages()`, `canWaiveLegalVerification($loan)`, `canEditLoanDocketDate($loan)` (replaces the removed `canEditDocketDate()`), `canAssignQuotationCreator()`, `canViewAllBranches()`, `canViewManagementReport()`, `canViewAllReports()`, `canUseDisbursementData()`. See `permissions.md` → Hierarchy permissions.
 
 Static: `User::advisorEligibleRoles()` — returns cached list of role slugs with `can_be_advisor=true` (delegates to `Role::advisorEligibleSlugs()`).
 
 Accessors: `getRoleLabelAttribute`, `getWorkflowRoleLabelAttribute`, `getWorkflowRoleLabelGuAttribute`, `getRoleSlugsAttribute`. Scope: `scopeAdvisorEligible`.
 
-**Role** — Fillable `name`, `slug`, `description`, `can_be_advisor`, `is_system`. Casts: `can_be_advisor`, `is_system` → boolean. Relationships: `users`, `permissions`. Scopes: `scopeAdvisorEligible`, `scopeWorkflow` (non-system). `booted()` hook: on save/delete clears `PermissionService` caches and `clearAdvisorCache()`.
+**Role** — Fillable `name`, `slug`, `description`, `can_be_advisor`, `is_system`. Casts: `can_be_advisor`, `is_system` → boolean, `hierarchy_level` → integer. Constants: `LEVEL_STAFF` (1), `LEVEL_BRANCH_HEAD` (3), `LEVEL_ZONAL_HEAD` (4), `LEVEL_REGIONAL_HEAD` (5), `LEVEL_BDH` (6), `LEVEL_MANAGING_DIRECTOR` (7); `HIERARCHY_LEVELS` (slug → level, null outside); `ESCALATION_CHAIN` (branch_manager→`bm`, zonal_head→`zh`, regional_head→`rh`, bdh→`bdh`, managing_director→`md`, admin→`admin`); `ALL_BRANCH_SLUGS` (super_admin, admin, managing_director, bdh); `MANUAL_ASSIGNMENT_ONLY_SLUGS` (client_service_executive, managing_director); `BRANCH_SUPERVISOR_SLUGS` (workflow semantics only). Relationships: `users`, `permissions`. Scopes: `scopeAdvisorEligible`, `scopeWorkflow` (non-system). `booted()` hook: on save/delete clears `PermissionService` caches and `clearAdvisorCache()`.
 
 Static: `advisorEligibleSlugs()` (5-min cache), `clearAdvisorCache()`, `gujaratiLabels()`.
 
@@ -36,7 +41,11 @@ Static: `advisorEligibleSlugs()` (5-min cache), `clearAdvisorCache()`, `gujarati
 
 **UserPermission** — pivot-like row for per-user grant/deny. Fields: `user_id`, `permission_id`, `type` (grant/deny). Relationships: `user`, `permission`. `booted()` hook: on save/delete clears the affected user's `PermissionService` cache.
 
-**Branch** — Uses `HasAuditColumns`, `SoftDeletes`. Relationships: `location`, `users` (pivot `user_branches`), `manager`. Scope: `scopeActive`.
+**Branch** — Uses `HasAuditColumns`, `SoftDeletes`. Fillable adds `zone_id`. Relationships: `location`, `zone` (BelongsTo Zone, nullable), `users` (pivot `user_branches`), `manager`. Scope: `scopeActive`.
+
+**Region** (2026-11-04) — Uses `HasAuditColumns`, `SoftDeletes`. Fillable `name`, `code`, `is_active` (boolean cast). Relationships: `zones` (HasMany), `branches` (HasManyThrough Zone), `users` (pivot `user_regions`). Scope: `scopeActive`.
+
+**Zone** (2026-11-04) — Uses `HasAuditColumns`, `SoftDeletes`. Fillable `region_id`, `name`, `code`, `is_active` (boolean cast). Relationships: `region` (BelongsTo), `branches` (HasMany), `users` (pivot `user_zones`). Scope: `scopeActive`.
 
 **Location** — self-referential hierarchy: `parent_id` → state contains cities. Scopes: `scopeActive`, `scopeStates`, `scopeCities`. Methods: `isState()`, `isCity()`. Pivot rels: `users`, `products`; plus `branches` (HasMany).
 
@@ -128,12 +137,12 @@ Accessors: `isConverted` (bool), `formattedAmount`. Methods: `getTypeLabel(): st
 
 ### Tasks & DVR
 
-**GeneralTask** — Constants: `STATUS_PENDING`, `STATUS_IN_PROGRESS`, `STATUS_COMPLETED`, `STATUS_CANCELLED`; `STATUSES` array; `PRIORITY_LOW`, `PRIORITY_NORMAL`, `PRIORITY_HIGH`, `PRIORITY_URGENT`; `PRIORITIES` array; plus `STATUS_LABELS` and `PRIORITY_LABELS` where each entry uses a `badge` key (CSS class like `shf-badge-gray`) — differs from `StageAssignment` which uses a `color` key. Relationships: `creator`, `assignee`, `loan`, `comments` (HasMany, latest first). Scopes: `scopeVisibleTo($user)`, `scopePending`. Accessors: `statusBadgeHtml`, `priorityBadgeHtml`, `isOverdue`. Methods: `isVisibleTo($user)`, `isEditableBy($user)` (creator only), `canChangeStatus($user)` (creator or assignee), `isDeletableBy($user)` (creator only).
+**GeneralTask** — Constants: `STATUS_PENDING`, `STATUS_IN_PROGRESS`, `STATUS_COMPLETED`, `STATUS_CANCELLED`; `STATUSES` array; `PRIORITY_LOW`, `PRIORITY_NORMAL`, `PRIORITY_HIGH`, `PRIORITY_URGENT`; `PRIORITIES` array; plus `STATUS_LABELS` and `PRIORITY_LABELS` where each entry uses a `badge` key (CSS class like `shf-badge-gray`) — differs from `StageAssignment` which uses a `color` key. Relationships: `creator`, `assignee`, `loan`, `comments` (HasMany, latest first). Scopes: `scopeVisibleTo($user)` (own created/assigned; `view_all_tasks` = all; `view_team_tasks` = also tasks created by / assigned to `teamUserIds()`), `scopePending`. Accessors: `statusBadgeHtml`, `priorityBadgeHtml`, `isOverdue`. Methods: `isVisibleTo($user)`, `isEditableBy($user)` (creator only), `canChangeStatus($user)` (creator or assignee), `isDeletableBy($user)` (creator only).
 
 **GeneralTaskComment** — `general_task_id`, `user_id`, `body`. Relationships: `task`, `user`.
 
 **DailyVisitReport** — fields: `user_id`, `visit_date`, `contact_name`, `contact_phone`, `contact_type`, `purpose`, `notes`, `outcome`, `follow_up_needed`, `follow_up_date`, `follow_up_notes`, `is_follow_up_done`, `parent_visit_id`, `follow_up_visit_id`, `quotation_id`, `loan_id`, `branch_id`. Relationships: `user`, `branch`, `quotation`, `loan`, `parentVisit`, `followUpVisit`. Scopes: `scopeVisibleTo($user)`, `scopePendingFollowUps`, `scopeOverdueFollowUps`. Accessor: `isOverdueFollowUp`. Methods:
-- `isVisibleTo($user)` — own record, or `view_all_dvr` permission, or BDH/branch_manager with matching branch
+- `isVisibleTo($user)` — own record, or `view_all_dvr` permission, or `view_team_dvr` and the visit's user is in `teamUserIds()`
 - `isEditableBy($user)` — requires `edit_dvr` permission AND own record, OR super_admin
 - `isDeletableBy($user)` — requires `delete_dvr` permission (no ownership check, no super_admin bypass)
 - `getVisitChain()` — walks parent/follow-up links to return the full chain

@@ -60,7 +60,7 @@ class LoanController extends Controller
             ->orderBy('name')->get();
 
         $roles = Role::orderBy('id')->get();
-        $isAdminOrManager = $user->hasAnyRole(['super_admin', 'admin', 'branch_manager', 'bdh']);
+        $isAdminOrManager = $user->canViewTeamLoans();
         $permissions = [
             'create_loan' => $user->hasPermission('create_loan'),
             'edit_loan' => $user->hasPermission('edit_loan'),
@@ -391,9 +391,8 @@ class LoanController extends Controller
         $user = auth()->user();
         $banks = Bank::active()->orderBy('name')->get();
 
-        // Filter branches: admin/super_admin see all, others see only their assigned branches
-        $isAdminOrSuper = $user->hasAnyRole(['super_admin', 'admin']);
-        $branches = $isAdminOrSuper
+        // Filter branches: view_all_branches sees all, others see only their assigned branches
+        $branches = $user->canViewAllBranches()
             ? Branch::active()->with('location.parent')->orderBy('name')->get()
             : $user->branches()->where('is_active', true)->with('location.parent')->orderBy('name')->get();
 
@@ -462,19 +461,19 @@ class LoanController extends Controller
             ->where('stage_key', 'app_number')
             ->where('status', 'completed')
             ->exists();
-        $canChangeDme = auth()->user()->hasAnyRole(['super_admin', 'admin', 'bdh']);
+        $canChangeDme = auth()->user()->canChangeLoanDme();
         $dmeUsers = ($appNumberDone && $canChangeDme)
             ? User::selectable()->with('roles')->orderBy('name')->get()
             : collect();
 
         // Docket-date override UI: only after the Sanction stage is complete
         // (when expected_docket_date is first computed) and only for holders of
-        // the edit_docket_date permission.
+        // the edit_docket_date permission whose team scope covers the loan's branch.
         $sanctionDone = $loan->stageAssignments()
             ->where('stage_key', 'sanction')
             ->where('status', 'completed')
             ->exists();
-        $canEditDocketDate = auth()->user()->canEditDocketDate();
+        $canEditDocketDate = auth()->user()->canEditLoanDocketDate($loan);
 
         $template = 'newtheme.loans.show';
 
@@ -483,14 +482,14 @@ class LoanController extends Controller
 
     /**
      * Set or change the loan's DME (Direct Marketing Executive). Allowed only
-     * after the Application Number sub-stage is complete, and only for
-     * super_admin / admin / bdh — at which point it's locked from the stage form.
+     * after the Application Number sub-stage is complete, and only for holders
+     * of the change_loan_dme permission — at which point it's locked from the stage form.
      */
     public function updateDme(Request $request, LoanDetail $loan): JsonResponse
     {
         $this->authorizeView($loan);
 
-        abort_unless(auth()->user()->hasAnyRole(['super_admin', 'admin', 'bdh']), 403, 'You cannot change the DME for this loan.');
+        abort_unless(auth()->user()->canChangeLoanDme(), 403, 'You cannot change the DME for this loan.');
 
         $appNumberDone = $loan->stageAssignments()
             ->where('stage_key', 'app_number')
@@ -572,15 +571,16 @@ class LoanController extends Controller
 
     /**
      * Override the loan's expected docket date. Gated by the edit_docket_date
-     * permission (route middleware) and only allowed once the Sanction stage is
-     * complete — at which point the date has first been computed. A mandatory
-     * reason is captured, and the old → new change is written to the activity log.
+     * permission (route middleware) within the user's team branches, and only
+     * allowed once the Sanction stage is complete — at which point the date has
+     * first been computed. A mandatory reason is captured, and the old → new
+     * change is written to the activity log.
      */
     public function updateDocketDate(Request $request, LoanDetail $loan): JsonResponse
     {
         $this->authorizeView($loan);
 
-        abort_unless(auth()->user()->canEditDocketDate(), 403, 'You cannot change the docket date for this loan.');
+        abort_unless(auth()->user()->canEditLoanDocketDate($loan), 403, 'You cannot change the docket date for this loan.');
 
         abort_if($loan->status === 'completed', 422, 'The docket date cannot be changed for a completed loan.');
 
@@ -707,10 +707,10 @@ class LoanController extends Controller
 
         $user = auth()->user();
 
-        // Only BDH/Branch Manager/Admin/Super Admin can cancel or reactivate rejected loans
+        // Cancelling, or reactivating a rejected loan, needs cancel_reactivate_loan
         if ($validated['status'] === 'cancelled' || ($validated['status'] === 'active' && $loan->status === 'rejected')) {
-            if (! $user->hasAnyRole(['super_admin', 'admin', 'branch_manager', 'bdh'])) {
-                return response()->json(['error' => 'Only Branch Manager or BDH can perform this action'], 403);
+            if (! $user->canCancelOrReactivateLoan()) {
+                return response()->json(['error' => 'You do not have permission to cancel or reactivate this loan.'], 403);
             }
         }
 
@@ -793,28 +793,7 @@ class LoanController extends Controller
 
     private function authorizeView(LoanDetail $loan): void
     {
-        $user = auth()->user();
-        if ($user->hasPermission('view_all_loans')) {
-            return;
-        }
-        if ($loan->created_by === $user->id || $loan->assigned_advisor === $user->id) {
-            return;
-        }
-        if ($loan->stageAssignments()->where('assigned_to', $user->id)->exists()) {
-            return;
-        }
-        // Branch managers and BDHs can view loans in their branches
-        if (($user->hasRole('branch_manager') || $user->hasRole('bdh')) && $loan->branch_id) {
-            if ($user->branches()->where('branches.id', $loan->branch_id)->exists()) {
-                return;
-            }
-        }
-        // Connectors may view (read-only) the loans born from their own quotations.
-        if ($user->hasRole('connector') && $loan->quotation_id
-            && $loan->quotation()->where('user_id', $user->id)->exists()) {
-            return;
-        }
-        abort(403);
+        abort_unless(auth()->user()->canViewLoan($loan), 403);
     }
 
     private function statusBadgeClass(string $status): string

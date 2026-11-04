@@ -39,7 +39,7 @@ Methods: `isVisibleTo`, `isEditableBy` (creator only), `canChangeStatus` (creato
 1. If user has `view_all_tasks` permission → all tasks (read-only in UI for admins)
 2. Else OR-union:
    - `created_by = user` OR `assigned_to = user` (own tasks)
-   - If user has a branch (BDH / branch manager): tasks where `created_by` or `assigned_to` is in that user's branch (via `user_branches` pivot)
+   - If user has `view_team_tasks` (2026-11-04; default Zonal Head, Regional Head, BDH, Client Service Executive — **Branch Head excluded**): tasks where `created_by` or `assigned_to` is in `User::teamUserIds()` (users of the holder's team branches — own branches; plus zone branches for a Zonal Head and region branches for a Regional Head; all branches for MD / BDH). `GeneralTask::BRANCH_VIEWER_SLUGS` was removed.
 
 ## Create flow
 
@@ -90,7 +90,7 @@ On comment post:
 `GET /general-tasks/data` (DataTables server-side):
 
 Filters:
-- `view`: `my_tasks_and_assigned` (default), `my_tasks`, `assigned_to_me`, `my_branch` (BDH), `all` (admin)
+- `view`: `my_tasks_and_assigned` (default), `my_tasks`, `assigned_to_me`, `my_branch` (`view_team_tasks` holders), `all` (admin)
 - `status`: `active` (pending + in_progress), `pending`, `in_progress`, `completed`, `cancelled`
 - `priority`
 - Search across title, assignee name, creator name, loan number, customer name

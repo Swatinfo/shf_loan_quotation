@@ -364,10 +364,19 @@
                                                 </select>
                                             </div>
                                             <div class="col-md-3">
-                                                <label class="shf-form-label d-block mb-1">Branch Manager</label>
+                                                <label class="shf-form-label d-block mb-1">Zone</label>
+                                                <select name="zone_id" id="branchZoneInput" class="shf-input">
+                                                    <option value="">— No Zone —</option>
+                                                    @foreach ($zones as $zoneOpt)
+                                                        <option value="{{ $zoneOpt->id }}">{{ $zoneOpt->name }} ({{ $zoneOpt->region?->name }})</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="shf-form-label d-block mb-1">Branch Head</label>
                                                 <select name="manager_id" id="branchManagerInput" class="shf-input">
                                                     <option value="">— Select Manager —</option>
-                                                    @foreach ($allActiveUsers->filter(fn($u) => $u->hasAnyRole(['branch_manager', 'bdh', 'loan_advisor'])) as $mgr)
+                                                    @foreach ($allActiveUsers->filter(fn($u) => $u->hasAnyRole([...\App\Models\Role::BRANCH_SUPERVISOR_SLUGS, 'loan_advisor'])) as $mgr)
                                                         <option value="{{ $mgr->id }}">{{ $mgr->name }}
                                                             ({{ $mgr->workflow_role_label }})
                                                         </option>
@@ -412,6 +421,9 @@
                                         @if ($branch->phone)
                                             <small class="text-muted">{{ $branch->phone }}</small>
                                         @endif
+                                        @if ($branch->zone)
+                                            <span class="shf-badge shf-badge-blue shf-text-2xs">{{ $branch->zone->name }} · {{ $branch->zone->region?->name }}</span>
+                                        @endif
                                     </div>
                                     @if ($branch->manager)
                                         <small class="text-muted d-block mt-1">Manager:
@@ -425,7 +437,8 @@
                                             data-code="{{ $branch->code }}" data-city="{{ $branch->city }}"
                                             data-phone="{{ $branch->phone }}"
                                             data-manager-id="{{ $branch->manager_id }}"
-                                            data-location-id="{{ $branch->location_id }}"><svg class="shf-icon-xs"
+                                            data-location-id="{{ $branch->location_id }}"
+                                            data-zone-id="{{ $branch->zone_id }}"><svg class="shf-icon-xs"
                                                 fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                                     d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -446,6 +459,163 @@
                     @endforeach
                 </div>
 
+                {{-- Organization Tab: Region → Zone → Branch --}}
+                <div class="settings-tab-pane p-4 shf-collapse-hidden" id="tab-organization">
+                    <p class="text-muted mb-3">Region → Zone → Branch. A Zonal Head sees every branch of their
+                        zones; a Regional Head sees every branch of every zone in their regions. Assign a branch to a
+                        zone from the Branches tab, and users to zones / regions from the user form.</p>
+
+                    @php $canManageOrg = auth()->user()->hasPermission('manage_workflow_config'); @endphp
+
+                    <h6 class="fw-semibold mb-2">Regions</h6>
+                    @if ($canManageOrg)
+                        <div class="shf-add-form-wrapper mb-3">
+                            <button class="shf-add-form-toggle collapsed" type="button" data-bs-toggle="collapse"
+                                data-bs-target="#regionFormCollapse" aria-expanded="false">
+                                <span id="regionFormTitle">+ Add Region</span>
+                                <svg class="shf-chevron shf-icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                </svg>
+                            </button>
+                            <div class="collapse" id="regionFormCollapse">
+                                <div class="shf-add-form-body">
+                                    <form method="POST" action="{{ route('loan-settings.regions.store') }}" id="regionForm">
+                                        @csrf
+                                        <input type="hidden" name="id" id="regionEditId" value="">
+                                        <div class="row g-3">
+                                            <div class="col-md-4">
+                                                <label class="shf-form-label d-block mb-1">Region Name <span class="text-danger">*</span></label>
+                                                <input type="text" name="name" id="regionNameInput" class="shf-input" placeholder="e.g. Gujarat">
+                                            </div>
+                                            <div class="col-md-2">
+                                                <label class="shf-form-label d-block mb-1">Code</label>
+                                                <input type="text" name="code" id="regionCodeInput" class="shf-input" placeholder="e.g. GJ">
+                                            </div>
+                                            <div class="col-md-2 d-flex align-items-end">
+                                                <label class="d-flex align-items-center gap-2 mb-2">
+                                                    <input type="checkbox" name="is_active" value="1" id="regionActiveInput" class="shf-checkbox" checked>
+                                                    <span class="shf-text-sm">Active</span>
+                                                </label>
+                                            </div>
+                                            <div class="col-md-3 d-flex align-items-end gap-2">
+                                                <button type="submit" class="btn-accent">Save</button>
+                                                <button type="button" class="btn-accent-outline shf-form-cancel"
+                                                    data-collapse="#regionFormCollapse" data-reset="regionForm">Cancel</button>
+                                            </div>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
+                    @forelse ($regions as $region)
+                        <div class="py-2 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <div>
+                                <strong>{{ $region->name }}</strong>
+                                @if ($region->code)
+                                    <small class="text-muted">({{ $region->code }})</small>
+                                @endif
+                                @unless ($region->is_active)
+                                    <span class="shf-badge shf-badge-gray shf-text-2xs">Inactive</span>
+                                @endunless
+                                <small class="text-muted d-block">{{ $region->zones->count() }} zone(s) ·
+                                    Regional Head(s): {{ $region->users->filter(fn ($u) => $u->hasRole('regional_head'))->pluck('name')->implode(', ') ?: '—' }}</small>
+                            </div>
+                            @if ($canManageOrg)
+                                <div class="d-flex gap-1 flex-shrink-0">
+                                    <button class="btn-accent-sm shf-text-xs shf-edit-org" data-kind="region"
+                                        data-id="{{ $region->id }}" data-name="{{ $region->name }}"
+                                        data-code="{{ $region->code }}" data-active="{{ $region->is_active ? 1 : 0 }}"><svg class="shf-icon-xs" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg> Edit</button>
+                                    <button class="btn-accent-sm shf-text-xs shf-delete-item shf-btn-danger"
+                                        data-url="{{ route('loan-settings.regions.destroy', $region) }}"><svg class="shf-icon-2xs" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg> Delete</button>
+                                </div>
+                            @endif
+                        </div>
+                    @empty
+                        <p class="text-muted">No regions yet.</p>
+                    @endforelse
+
+                    <h6 class="fw-semibold mb-2 mt-4">Zones</h6>
+                    @if ($canManageOrg)
+                        <div class="shf-add-form-wrapper mb-3">
+                            <button class="shf-add-form-toggle collapsed" type="button" data-bs-toggle="collapse"
+                                data-bs-target="#zoneFormCollapse" aria-expanded="false">
+                                <span id="zoneFormTitle">+ Add Zone</span>
+                                <svg class="shf-chevron shf-icon-md" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                </svg>
+                            </button>
+                            <div class="collapse" id="zoneFormCollapse">
+                                <div class="shf-add-form-body">
+                                    <form method="POST" action="{{ route('loan-settings.zones.store') }}" id="zoneForm">
+                                        @csrf
+                                        <input type="hidden" name="id" id="zoneEditId" value="">
+                                        <div class="row g-3">
+                                            <div class="col-md-3">
+                                                <label class="shf-form-label d-block mb-1">Zone Name <span class="text-danger">*</span></label>
+                                                <input type="text" name="name" id="zoneNameInput" class="shf-input" placeholder="e.g. Saurashtra">
+                                            </div>
+                                            <div class="col-md-2">
+                                                <label class="shf-form-label d-block mb-1">Code</label>
+                                                <input type="text" name="code" id="zoneCodeInput" class="shf-input" placeholder="e.g. SAU">
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="shf-form-label d-block mb-1">Region <span class="text-danger">*</span></label>
+                                                <select name="region_id" id="zoneRegionInput" class="shf-input">
+                                                    <option value="">— Select Region —</option>
+                                                    @foreach ($regions as $regionOpt)
+                                                        <option value="{{ $regionOpt->id }}">{{ $regionOpt->name }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div class="col-md-1 d-flex align-items-end">
+                                                <label class="d-flex align-items-center gap-2 mb-2">
+                                                    <input type="checkbox" name="is_active" value="1" id="zoneActiveInput" class="shf-checkbox" checked>
+                                                    <span class="shf-text-sm">Active</span>
+                                                </label>
+                                            </div>
+                                            <div class="col-md-3 d-flex align-items-end gap-2">
+                                                <button type="submit" class="btn-accent">Save</button>
+                                                <button type="button" class="btn-accent-outline shf-form-cancel"
+                                                    data-collapse="#zoneFormCollapse" data-reset="zoneForm">Cancel</button>
+                                            </div>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
+                    @forelse ($zones as $zone)
+                        <div class="py-2 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <div>
+                                <strong>{{ $zone->name }}</strong>
+                                @if ($zone->code)
+                                    <small class="text-muted">({{ $zone->code }})</small>
+                                @endif
+                                <span class="shf-badge shf-badge-gray shf-text-2xs">{{ $zone->region?->name }}</span>
+                                @unless ($zone->is_active)
+                                    <span class="shf-badge shf-badge-gray shf-text-2xs">Inactive</span>
+                                @endunless
+                                <small class="text-muted d-block">Branches: {{ $zone->branches->pluck('name')->implode(', ') ?: '—' }} ·
+                                    Zonal Head(s): {{ $zone->users->filter(fn ($u) => $u->hasRole('zonal_head'))->pluck('name')->implode(', ') ?: '—' }} ·
+                                    {{ $zone->users->count() }} member(s)</small>
+                            </div>
+                            @if ($canManageOrg)
+                                <div class="d-flex gap-1 flex-shrink-0">
+                                    <button class="btn-accent-sm shf-text-xs shf-edit-org" data-kind="zone"
+                                        data-id="{{ $zone->id }}" data-name="{{ $zone->name }}"
+                                        data-code="{{ $zone->code }}" data-region-id="{{ $zone->region_id }}"
+                                        data-active="{{ $zone->is_active ? 1 : 0 }}"><svg class="shf-icon-xs" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg> Edit</button>
+                                    <button class="btn-accent-sm shf-text-xs shf-delete-item shf-btn-danger"
+                                        data-url="{{ route('loan-settings.zones.destroy', $zone) }}"><svg class="shf-icon-2xs" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg> Delete</button>
+                                </div>
+                            @endif
+                        </div>
+                    @empty
+                        <p class="text-muted">No zones yet.</p>
+                    @endforelse
+                </div>
+
                 {{-- Stage Master Tab --}}
                 <div class="settings-tab-pane p-4 shf-collapse-hidden" id="tab-master-stages"{!! $activeTab !== 'master-stages' ? '' : '' !!}>
                     <p class="text-muted mb-3">Configure which role handles each stage. Set global defaults and
@@ -455,7 +625,7 @@
                         $roleOptions = [
                             'task_owner' => 'Task Owner',
                             'bank_employee' => 'Bank Employee',
-                            'office_employee' => 'Office Employee',
+                            'office_employee' => 'Bank Services Executive',
                         ];
                         $activeBanksForConfig = $banks->where('is_active', true);
                     @endphp

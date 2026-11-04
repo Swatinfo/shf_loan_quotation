@@ -2,17 +2,17 @@
 
 namespace App\Models;
 
+use App\Traits\HasAuditColumns;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use App\Traits\HasAuditColumns;
 
 class Branch extends Model
 {
     use HasAuditColumns, SoftDeletes;
 
-    protected $fillable = ['name', 'code', 'address', 'city', 'phone', 'is_active', 'manager_id', 'location_id'];
+    protected $fillable = ['name', 'code', 'address', 'city', 'phone', 'is_active', 'manager_id', 'location_id', 'zone_id'];
 
     protected function casts(): array
     {
@@ -26,6 +26,11 @@ class Branch extends Model
     public function location(): BelongsTo
     {
         return $this->belongsTo(Location::class);
+    }
+
+    public function zone(): BelongsTo
+    {
+        return $this->belongsTo(Zone::class);
     }
 
     public function users(): BelongsToMany

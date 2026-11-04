@@ -181,9 +181,9 @@ carries no count badge.
   settled-vs-pending are read from the eager-loaded `method` + `otc_status`.
   Dashboard "active loan" counts/tiles/tabs/pipeline/bank-mix include `partial_disbursed`
   via `scopeActive` (IN_FLIGHT).
-- **Scope blocks by role**: `view_all_loans` → one **All** block; branch_manager/bdh →
-  **My data** + **My Branch**; everyone else → **My data**. A user dropdown (all users
-  for `view_all_loans`, branch users for BM/BDH) narrows to one user's own data. Scope
+- **Scope blocks by permission**: `view_all_loans` → one **All** block; `view_team_loans` holders →
+  **My data** + **My Branch** (their team branches, `User::teamBranchIds()`); everyone else → **My data**. A user dropdown (all users
+  for `view_all_loans`, team-branch users for `view_team_loans`) narrows to one user's own data. Scope
   and selected-user are re-authorised server-side — a forged `scope`/`user_id` is
   silently downgraded, never leaked.
 - **Filters**: date window — **Current Month** (default) / Last Month / Current Quarter /

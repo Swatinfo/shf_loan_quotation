@@ -142,8 +142,8 @@ class Quotation extends Model
         $query->where(function ($q) use ($user) {
             $q->where('user_id', $user->id);
 
-            if ($user->hasAnyRole(['branch_manager', 'bdh'])) {
-                $branchIds = $user->branches()->pluck('branches.id')->toArray();
+            if ($user->hasPermission('view_team_quotations')) {
+                $branchIds = $user->teamBranchIds();
                 if ($branchIds) {
                     $q->orWhereIn('branch_id', $branchIds);
                 }
@@ -161,8 +161,8 @@ class Quotation extends Model
             return true;
         }
 
-        if ($user->hasAnyRole(['branch_manager', 'bdh']) && $this->branch_id) {
-            return $user->branches()->where('branches.id', $this->branch_id)->exists();
+        if ($user->hasPermission('view_team_quotations') && $this->branch_id) {
+            return $user->isTeamBranch($this->branch_id);
         }
 
         return false;
@@ -195,8 +195,8 @@ class Quotation extends Model
             return true;
         }
 
-        if ($user->hasAnyRole(['branch_manager', 'bdh']) && $this->branch_id) {
-            return $user->branches()->where('branches.id', $this->branch_id)->exists();
+        if ($user->hasPermission('view_team_quotations') && $this->branch_id && $user->isTeamBranch($this->branch_id)) {
+            return true;
         }
 
         if ($user->hasPermission('view_all_quotations')) {

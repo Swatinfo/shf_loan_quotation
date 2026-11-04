@@ -4,7 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Collection;
 
 class DailyVisitReport extends Model
 {
@@ -75,7 +75,7 @@ class DailyVisitReport extends Model
     /**
      * Scope visits visible to the given user.
      * - view_all_dvr: see everything
-     * - BDH/branch_manager: own + branch users' visits
+     * - view_team_dvr: own + visits of users in the user's team branches
      * - Others: own visits only
      */
     public function scopeVisibleTo($query, User $user): void
@@ -87,12 +87,8 @@ class DailyVisitReport extends Model
         $query->where(function ($q) use ($user) {
             $q->where('user_id', $user->id);
 
-            if ($user->hasAnyRole(['bdh', 'branch_manager'])) {
-                $branchUserIds = DB::table('user_branches')
-                    ->whereIn('branch_id', $user->branches()->pluck('branches.id'))
-                    ->pluck('user_id')
-                    ->unique()
-                    ->toArray();
+            if ($user->hasPermission('view_team_dvr')) {
+                $branchUserIds = $user->teamUserIds();
 
                 if ($branchUserIds) {
                     $q->orWhereIn('user_id', $branchUserIds);
@@ -126,14 +122,8 @@ class DailyVisitReport extends Model
             return true;
         }
 
-        if ($user->hasAnyRole(['bdh', 'branch_manager'])) {
-            $branchUserIds = DB::table('user_branches')
-                ->whereIn('branch_id', $user->branches()->pluck('branches.id'))
-                ->pluck('user_id')
-                ->unique()
-                ->toArray();
-
-            return in_array($this->user_id, $branchUserIds);
+        if ($user->hasPermission('view_team_dvr')) {
+            return in_array((int) $this->user_id, $user->teamUserIds(), true);
         }
 
         return false;
@@ -188,7 +178,7 @@ class DailyVisitReport extends Model
     /**
      * Get the full visit chain (all linked visits from root to leaf).
      */
-    public function getVisitChain(): \Illuminate\Support\Collection
+    public function getVisitChain(): Collection
     {
         $chain = collect();
 

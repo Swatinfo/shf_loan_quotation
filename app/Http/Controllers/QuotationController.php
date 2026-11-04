@@ -76,7 +76,7 @@ class QuotationController extends Controller
         $user = Auth::user();
 
         // Get user's assigned locations — admin/super_admin see all
-        $isAdminOrSuper = $user->hasAnyRole(['super_admin', 'admin']);
+        $isAdminOrSuper = $user->canViewAllBranches();
         $userLocations = $isAdminOrSuper
             ? Location::cities()->active()->with('parent')->get()
             : $user->locations()->with('parent')->get();
@@ -101,9 +101,9 @@ class QuotationController extends Controller
             : $user->branches()->where('is_active', true)->with('location.parent')->orderBy('name')->get();
         $defaultBranchId = $user->default_branch_id;
 
-        // Admin / super_admin / bdh can attribute a quotation to another user
+        // assign_quotation_creator holders can attribute a quotation to another user
         // at creation time. Everyone else creates under their own id only.
-        $canAssignCreator = $user->hasAnyRole(['super_admin', 'admin', 'bdh']);
+        $canAssignCreator = $user->canAssignQuotationCreator();
         $assignableUsers = $canAssignCreator
             ? User::selectable()->with('roles')->orderBy('name')->get()
             : collect();
@@ -141,10 +141,10 @@ class QuotationController extends Controller
             $input['preparedByMobile'] = $user->phone ?? '';
         }
 
-        // Admin / super_admin / bdh can attribute a quotation to another user.
+        // assign_quotation_creator holders can attribute a quotation to another user.
         // Anyone else is locked to their own id regardless of what's posted.
         $targetUserId = $user->id;
-        if (! empty($input['createdByUserId']) && $user->hasAnyRole(['super_admin', 'admin', 'bdh'])) {
+        if (! empty($input['createdByUserId']) && $user->canAssignQuotationCreator()) {
             $requested = (int) $input['createdByUserId'];
             if (User::where('id', $requested)->where('is_active', true)->exists()) {
                 $targetUserId = $requested;
@@ -200,7 +200,7 @@ class QuotationController extends Controller
             $bankLocationMap[$bank->name] = $bank->locations->pluck('id')->toArray();
         }
 
-        $isAdminOrSuper = $user->hasAnyRole(['super_admin', 'admin']);
+        $isAdminOrSuper = $user->canViewAllBranches();
         $userLocations = $isAdminOrSuper
             ? Location::cities()->active()->with('parent')->get()
             : $user->locations()->with('parent')->get();

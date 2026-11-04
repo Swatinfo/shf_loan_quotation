@@ -19,7 +19,7 @@ class DisbursementDataController extends Controller
 
     private function guard(Request $request): void
     {
-        abort_unless($request->user()?->hasRole('super_admin'), 403);
+        abort_unless($request->user()?->canUseDisbursementData(), 403);
     }
 
     public function index(Request $request)

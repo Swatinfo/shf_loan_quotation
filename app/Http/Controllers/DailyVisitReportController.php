@@ -14,7 +14,6 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class DailyVisitReportController extends Controller
@@ -28,8 +27,7 @@ class DailyVisitReportController extends Controller
         $user = Auth::user();
         $config = $this->configService->load();
         $canViewAll = $user->hasPermission('view_all_dvr');
-        $isBdh = $user->hasRole('bdh');
-        $isBranchManager = $user->hasRole('branch_manager');
+        $canViewTeam = $user->hasPermission('view_team_dvr');
         $users = User::selectable()->with('roles')->orderBy('name')->get();
         $contactTypes = $config['dvrContactTypes'] ?? [];
         $purposes = $config['dvrPurposes'] ?? [];
@@ -38,7 +36,7 @@ class DailyVisitReportController extends Controller
         $template = 'newtheme.dvr.index';
 
         return view($template, compact(
-            'canViewAll', 'isBdh', 'isBranchManager', 'users', 'contactTypes', 'purposes', 'canCreate'
+            'canViewAll', 'canViewTeam', 'users', 'contactTypes', 'purposes', 'canCreate'
         ));
     }
 
@@ -57,12 +55,8 @@ class DailyVisitReportController extends Controller
         $view = $request->input('view', 'my_visits');
         if ($view === 'my_visits') {
             $query->where('user_id', $user->id);
-        } elseif ($view === 'my_branch' && $user->hasAnyRole(['bdh', 'branch_manager'])) {
-            $branchUserIds = DB::table('user_branches')
-                ->whereIn('branch_id', $user->branches()->pluck('branches.id'))
-                ->pluck('user_id')
-                ->unique()
-                ->toArray();
+        } elseif ($view === 'my_branch' && $user->hasPermission('view_team_dvr')) {
+            $branchUserIds = $user->teamUserIds();
             $query->whereIn('user_id', $branchUserIds);
         }
         // 'all' = no extra filter (already scoped by visibleTo)

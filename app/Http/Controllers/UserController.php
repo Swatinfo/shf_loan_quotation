@@ -8,13 +8,16 @@ use App\Models\LoanDetail;
 use App\Models\Permission;
 use App\Models\Product;
 use App\Models\Quotation;
+use App\Models\Region;
 use App\Models\Role;
 use App\Models\Stage;
 use App\Models\User;
 use App\Models\UserPermission;
+use App\Models\Zone;
 use App\Services\PermissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
@@ -197,6 +200,7 @@ class UserController extends Controller
     {
         $roles = $this->getAllowedRoles();
         $branches = Branch::active()->orderBy('name')->get();
+        [$zones, $regions] = $this->orgOptions();
 
         // Copy from existing user
         $copyFrom = null;
@@ -209,7 +213,7 @@ class UserController extends Controller
 
         $template = 'newtheme.users.create';
 
-        return view($template, compact('roles', 'branches', 'copyFrom') + ['pageKey' => 'users']);
+        return view($template, compact('roles', 'branches', 'copyFrom', 'zones', 'regions') + ['pageKey' => 'users']);
     }
 
     public function store(Request $request)
@@ -230,6 +234,10 @@ class UserController extends Controller
             'default_branch_id' => ['nullable', 'exists:branches,id'],
             'assigned_banks' => ['nullable', 'array'],
             'assigned_banks.*' => ['exists:banks,id'],
+            'assigned_zones' => ['nullable', 'array'],
+            'assigned_zones.*' => ['exists:zones,id'],
+            'assigned_regions' => ['nullable', 'array'],
+            'assigned_regions.*' => ['exists:regions,id'],
         ]);
 
         $user = User::create([
@@ -258,6 +266,9 @@ class UserController extends Controller
         // Sync location assignments
         $user->locations()->sync($request->input('assigned_locations', []));
 
+        // Sync organisation membership (zones / regions)
+        $this->syncOrganisation($user, $request);
+
         // Handle permission overrides
         if ($request->has('permissions')) {
             $this->syncUserPermissions($user, $request->input('permissions', []));
@@ -281,10 +292,11 @@ class UserController extends Controller
             ->pluck('type', 'permission_id')
             ->toArray();
         $branches = Branch::active()->orderBy('name')->get();
+        [$zones, $regions] = $this->orgOptions();
 
         $template = 'newtheme.users.edit';
 
-        return view($template, compact('user', 'roles', 'permissions', 'userOverrides', 'branches') + ['pageKey' => 'users']);
+        return view($template, compact('user', 'roles', 'permissions', 'userOverrides', 'branches', 'zones', 'regions') + ['pageKey' => 'users']);
     }
 
     public function update(Request $request, User $user)
@@ -310,6 +322,10 @@ class UserController extends Controller
             'default_branch_id' => ['nullable', 'exists:branches,id'],
             'assigned_banks' => ['nullable', 'array'],
             'assigned_banks.*' => ['exists:banks,id'],
+            'assigned_zones' => ['nullable', 'array'],
+            'assigned_zones.*' => ['exists:zones,id'],
+            'assigned_regions' => ['nullable', 'array'],
+            'assigned_regions.*' => ['exists:regions,id'],
         ]);
 
         $user->fill([
@@ -341,6 +357,9 @@ class UserController extends Controller
 
         // Sync location assignments
         $user->locations()->sync($request->input('assigned_locations', []));
+
+        // Sync organisation membership (zones / regions)
+        $this->syncOrganisation($user, $request);
 
         // Handle user-specific permission overrides
         if ($request->has('permissions')) {
@@ -420,6 +439,38 @@ class UserController extends Controller
 
         // Non-admin users cannot manage roles
         return [];
+    }
+
+    /**
+     * Zones / regions offered on the user form.
+     *
+     * @return array{0: Collection<int, Zone>, 1: Collection<int, Region>}
+     */
+    private function orgOptions(): array
+    {
+        return [
+            Zone::active()->with('region')->orderBy('name')->get(),
+            Region::active()->orderBy('name')->get(),
+        ];
+    }
+
+    /**
+     * Sync zone / region membership. Only runs when the form section was
+     * submitted, so an older cached form never wipes the membership. Regions
+     * are kept only for Regional Heads (they define the RH's scope).
+     */
+    private function syncOrganisation(User $user, Request $request): void
+    {
+        if (! $request->boolean('org_submitted')) {
+            return;
+        }
+
+        $user->zones()->sync(array_map('intval', $request->input('assigned_zones', [])));
+
+        $isRegionalHead = in_array('regional_head', (array) $request->input('roles', []), true);
+        $user->regions()->sync($isRegionalHead ? array_map('intval', $request->input('assigned_regions', [])) : []);
+
+        $user->forgetTeamScope();
     }
 
     /**

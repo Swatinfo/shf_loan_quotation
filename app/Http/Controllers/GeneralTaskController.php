@@ -12,7 +12,6 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class GeneralTaskController extends Controller
@@ -25,7 +24,7 @@ class GeneralTaskController extends Controller
     {
         $user = Auth::user();
         $canViewAll = $user->hasPermission('view_all_tasks');
-        $isBdh = $user->hasRole('bdh');
+        $isBdh = $user->hasPermission('view_team_tasks');
         $users = User::selectable()->with('roles')->orderBy('name')->get();
 
         $template = 'newtheme.general-tasks.index';
@@ -61,12 +60,8 @@ class GeneralTaskController extends Controller
             $query->where('created_by', $user->id);
         } elseif ($view === 'assigned_to_me') {
             $query->where('assigned_to', $user->id);
-        } elseif ($view === 'my_branch' && $user->hasRole('bdh')) {
-            $branchUserIds = DB::table('user_branches')
-                ->whereIn('branch_id', $user->branches()->pluck('branches.id'))
-                ->pluck('user_id')
-                ->unique()
-                ->toArray();
+        } elseif ($view === 'my_branch' && $user->hasPermission('view_team_tasks')) {
+            $branchUserIds = $user->teamUserIds();
             $query->where(function ($q) use ($branchUserIds) {
                 $q->whereIn('created_by', $branchUserIds)
                     ->orWhereIn('assigned_to', $branchUserIds);

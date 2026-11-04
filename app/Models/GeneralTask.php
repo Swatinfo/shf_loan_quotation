@@ -5,7 +5,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\DB;
 
 class GeneralTask extends Model
 {
@@ -116,13 +115,9 @@ class GeneralTask extends Model
             $q->where('created_by', $user->id)
                 ->orWhere('assigned_to', $user->id);
 
-            // BDH can see tasks from users in their branches
-            if ($user->hasRole('bdh')) {
-                $branchUserIds = DB::table('user_branches')
-                    ->whereIn('branch_id', $user->branches()->pluck('branches.id'))
-                    ->pluck('user_id')
-                    ->unique()
-                    ->toArray();
+            // view_team_tasks: tasks of users in the user's team branches
+            if ($user->hasPermission('view_team_tasks')) {
+                $branchUserIds = $user->teamUserIds();
 
                 if ($branchUserIds) {
                     $q->orWhereIn('created_by', $branchUserIds)
@@ -160,13 +155,9 @@ class GeneralTask extends Model
             return true;
         }
 
-        // BDH can see tasks from users in their branches
-        if ($user->hasRole('bdh')) {
-            $branchUserIds = DB::table('user_branches')
-                ->whereIn('branch_id', $user->branches()->pluck('branches.id'))
-                ->pluck('user_id')
-                ->unique()
-                ->toArray();
+        // view_team_tasks: tasks of users in the user's team branches
+        if ($user->hasPermission('view_team_tasks')) {
+            $branchUserIds = $user->teamUserIds();
 
             return in_array($this->created_by, $branchUserIds)
                 || in_array($this->assigned_to, $branchUserIds);

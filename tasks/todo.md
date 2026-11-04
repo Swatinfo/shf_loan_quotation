@@ -1,3 +1,63 @@
+# TODO — Org hierarchy (MD/CSE roles, Region/Zone, permission-driven access, escalation chain, docket date)  ← CURRENT (2026-11-04)
+
+Decisions (user-approved 2026-11-04):
+- Hierarchy MD(7) → BDH(6) → RH(5) → ZH(4) → BH(3) → MA / BSE / CSE(1). admin/super_admin outside; bank_employee/connector external.
+- New roles: `managing_director` (role only, perms = admin set), `client_service_executive` (perms = BDH set − edit_docket_date, multi-branch, can_be_advisor=false, stage-eligible like BH, manual assignment/transfer only — never auto-assigned, never an escalation target).
+- Org: regions → zones → branches.zone_id. Seed Region "Gujarat" → Zone "Saurashtra"; Rajkot Main Office → Saurashtra; ALL users except admin/super_admin → user_zones Saurashtra.
+- Scope (`User::teamBranchIds()`): BH/CSE = user_branches; ZH = branches of their zones (automatic); RH = branches of zones in their regions (automatic); BDH/MD/admin = all.
+- Every access check → permission (super_admin is the only bypass). Default grants reproduce today's behaviour (+ new roles). BSE loses `transfer_loan_stages` (UI already hid it).
+- Docket date = `edit_docket_date` + loan branch ∈ teamBranchIds (defaults admin/MD/BDH/RH/ZH/BH; CSE only if granted).
+- Escalation BH → ZH → RH → BDH → MD, skip empty levels, fall back to admin. ZH/RH/MD added to sanction_decision + technical_valuation eligibility.
+- New `OrganizationHierarchySeeder` (roles + permissions + grants + stage eligibility + org data), idempotent, grants only on first creation; called by the last migration so `php artisan migrate` alone is enough on prod.
+- Permanent `hierarchy:access-snapshot` command; before/after diff on the live-import DB must show only intended changes.
+- Branch manager_id untouched.
+
+### Phase 0 — Prepare
+- [x] 0.1 Fix test ini (PHP 8.4.24→8.4.27) + baseline full suite (478/478)
+- [x] 0.2 mysqldump backup (.scratch/backups/before-hierarchy-20261104.sql) + ran the 5 pending migrations on local live-import DB
+- [x] 0.3 `hierarchy:access-snapshot` command + BEFORE snapshot (.scratch/access-before.json)
+### Phase 1 — Schema
+- [x] roles.hierarchy_level; regions; zones; branches.zone_id; user_zones; user_regions (2026_11_04_165535)
+### Phase 2 — Seeder
+- [x] OrganizationHierarchySeeder + migration 2026_11_04_165536 that calls it (run locally: 12 roles, 85 perms, Gujarat→Saurashtra, 27 users attached)
+### Phase 3/4 — Permissions + core code
+- [x] Region/Zone models; app/Traits/HasHierarchyAccess (teamBranchIds, coveringBranch, can* methods)
+- [x] Converted the hard-coded rules (controllers, models, services, views)
+- [x] CSE + MD excluded from auto-assignment; CSE in role lists / task-owner lists when Loan Settings allows
+### Phase 5 — Docket date
+- [x] canEditLoanDocketDate($loan) = edit_docket_date + team branch
+### Phase 6 — Escalation chain
+- [x] StageEscalationService (skip empty, admin fallback, legacy history + action aliases), views + JS
+### Phase 7 — UI
+- [x] Loan Settings → Organization tab, branch zone, user zone/region, roles Level column (browser-checked)
+### Phase 8 — Verification
+- [x] AFTER snapshot diff: only new permission slugs + BSE −transfer_loan_stages; all visibility / flags identical
+- [x] Full suite 526/526, Pint clean
+- [x] Docs sync (17 docs + dashboard.md)
+- [ ] Not committed — awaiting user confirmation
+
+---
+
+# TODO — Role hierarchy (ZH/RH roles + label renames) + role-wise SOPs + Manual v8  ← CURRENT (2026-10-30)
+
+Decisions: hierarchy Mortgage Advisor → Branch Head → Zonal Head → Regional Head → BDH (CSE + BSE report to BH). New system roles `zonal_head` / `regional_head` (BM permission set, can_be_advisor, multi-branch via user_branches, no region/zone tables). Labels renamed (slugs unchanged): loan_advisor → Mortgage Advisor, branch_manager → Branch Head, office_employee → Bank Services Executive; visible "BM" → "BH". CSE = SOP only (no system role). Escalation stays Base → BH → BDH; future chain BH → ZH → RH → BDH (not built). BDH-only powers stay BDH-only.
+
+### Part A — System
+- [x] A1. Migration: add zonal_head + regional_head (copy branch_manager perms) + rename 3 role labels; Role::gujaratiLabels()
+- [x] A2. Role::BRANCH_SUPERVISOR_SLUGS + User::isBranchSupervisor(); replace hard-coded ['branch_manager','bdh'] (models, controllers, services, views, user-form.js)
+- [x] A3. Hard-coded label text (Loan Advisor / Branch Manager / Office Employee / BM) in views + controllers
+- [x] A4. Tests (new RegionalZonalHeadRoleTest, 7 tests) + full suite 478/478 + Pint + blade cache + SHF_VERSION bump (local .env). Migration NOT run locally (APP_ENV=production) — user runs it
+- [x] A5. Docs (roles, permissions, database-schema, users, user-assignment, dvr, general-tasks, dashboard, workflow-developer, CLAUDE.md, project-context, lessons)
+### Part B — Manual v8
+- [x] B1. sop/SHF_Operational_Manual_2026_v8.docx — renames (LSE→BSE, BM→BH, Loan/Junior Advisor→MA, GU), Part A rebuilt A1–A7 (Glance/JD/SOP/KPI/ERP guide), escalation 5 levels, L2/L3 hierarchy rows, TOC, version row; 69 pages, rendered OK. Builder scripts in .scratch/sop/tools
+### Part C — SOP folders
+- [x] C1. 7 role folders + move/rename letters + letter text edits (Mortgage Advisor; ZH letters built from old RH letters and vice-versa with Zone/Region swapped; BH→ZH, ZH→RH, RH→BDH, BDH→Founder/Director; BDH responsibilities rewritten). Rendered OK
+- [x] C2. Mortgage Advisor SOP sample (sop/01_Mortgage_Advisor/SOP_Mortgage_Advisor.docx, 44 pages) → AWAITING USER REVIEW
+- [ ] C3. Remaining 6 SOPs
+- [ ] Not committed — awaiting user confirmation
+
+---
+
 # TODO — Reconcile product check + one-click product correction + bank aliases  ← CURRENT (2026-10-28) — BUILT, full suite 469/469, Pint clean
 
 Decisions: new `product` column in the reconcile Excel; it is a CHECK, not a match key (match stays app# / A/c / name). Compare against our product name + code + per-product **bank aliases** (new Settings field), same bank only, ignoring case/spaces/punctuation. One-click "Change to X" per row (no bulk). The 5 loans whose entry product already differs from the loan product are left untouched (no cleanup).

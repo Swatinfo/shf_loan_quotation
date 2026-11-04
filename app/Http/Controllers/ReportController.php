@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\DisbursementEntry;
 use App\Models\LoanDetail;
 use App\Models\Product;
+use App\Models\Role;
 use App\Models\Stage;
 use App\Models\User;
 use App\Services\NumberToWordsService;
@@ -1016,7 +1017,7 @@ class ReportController extends Controller
         if ($scope['type'] === 'all') {
             $branches = Branch::active()->orderBy('name')->get();
             $users = User::selectable()
-                ->whereHas('roles', fn ($q) => $q->whereIn('slug', ['loan_advisor', 'branch_manager', 'bdh', 'bank_employee', 'office_employee']))
+                ->whereHas('roles', fn ($q) => $q->whereIn('slug', ['loan_advisor', ...Role::BRANCH_SUPERVISOR_SLUGS, 'bank_employee', 'office_employee']))
                 ->with('roles')->orderBy('name')->get();
         } elseif ($scope['type'] === 'branch') {
             $branches = Branch::active()->whereIn('id', $scope['branch_ids'])->orderBy('name')->get();
@@ -1090,21 +1091,21 @@ class ReportController extends Controller
     }
 
     /**
-     * Gate for the Management Summary — restricted to full-scope supervisory
-     * roles (super_admin, admin, bdh). Branch managers and below are excluded.
+     * Gate for the Management Summary — the view_management_report permission
+     * (default: admin, BDH, Managing Director, Client Service Executive).
      */
     private function authorizeManagement(): User
     {
         $user = auth()->user();
-        abort_unless($user && ($user->isSuperAdmin() || $user->hasAnyRole(['admin', 'bdh'])), 403);
+        abort_unless($user && $user->canViewManagementReport(), 403);
 
         return $user;
     }
 
     /**
      * Report data scope:
-     *   - all:    super_admin / admin / bdh — every branch.
-     *   - branch: branch_manager — loans in their assigned branches.
+     *   - all:    view_all_reports — every branch.
+     *   - branch: view_team_loans — loans in the user's team branches (hierarchy scope).
      *   - own:    everyone else — only loans they have touched (same rule as
      *             LoanDetail::scopeVisibleTo: created, advisor, stage-assigned,
      *             or in transfer history).
@@ -1113,12 +1114,12 @@ class ReportController extends Controller
      */
     private function reportScope(User $user): array
     {
-        if ($user->isSuperAdmin() || $user->hasAnyRole(['admin', 'bdh'])) {
+        if ($user->canViewAllReports()) {
             return ['type' => 'all'];
         }
 
-        if ($user->hasRole('branch_manager')) {
-            return ['type' => 'branch', 'branch_ids' => $user->branches()->pluck('branches.id')->toArray()];
+        if ($user->hasPermission('view_team_loans')) {
+            return ['type' => 'branch', 'branch_ids' => $user->teamBranchIds()];
         }
 
         return ['type' => 'own', 'loan_ids' => LoanDetail::visibleTo($user)->pluck('id')->all()];

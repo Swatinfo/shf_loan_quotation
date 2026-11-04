@@ -10,6 +10,7 @@ use App\Models\LoanDetail;
 use App\Models\LoanProgress;
 use App\Models\Product;
 use App\Models\ProductStage;
+use App\Models\Role;
 use App\Models\Stage;
 use App\Models\StageAssignment;
 use App\Models\StageQuery;
@@ -1160,13 +1161,19 @@ class LoanStageService
             }
         }
 
-        $eligibleRoles = self::getStageRoleEligibility($stageKey);
+        // Roles that only ever receive stage work by manual assignment / transfer
+        // (Client Service Executive) or by escalation (Managing Director) are
+        // never auto-picked, even where Loan Settings makes them eligible.
+        $eligibleRoles = array_values(array_diff(
+            self::getStageRoleEligibility($stageKey),
+            Role::MANUAL_ASSIGNMENT_ONLY_SLUGS,
+        ));
         if (empty($eligibleRoles)) {
             return null;
         }
 
         // Priority 0a: Assigned advisor (for advisor-eligible stages)
-        $advisorRoles = ['loan_advisor', 'branch_manager', 'bdh'];
+        $advisorRoles = ['loan_advisor', ...Role::BRANCH_SUPERVISOR_SLUGS];
         if ($advisorId && ! empty(array_intersect($eligibleRoles, $advisorRoles))) {
             $advisor = User::where('id', $advisorId)->where('is_active', true)->first();
             if ($advisor && $advisor->hasAnyRole($eligibleRoles)) {
@@ -1232,7 +1239,7 @@ class LoanStageService
         }
 
         // Priority for loan_advisor/branch_manager: default to loan creator
-        if ($loanCreatorId && (in_array('loan_advisor', $eligibleRoles) || in_array('branch_manager', $eligibleRoles) || in_array('bdh', $eligibleRoles))) {
+        if ($loanCreatorId && array_intersect($eligibleRoles, ['loan_advisor', ...Role::BRANCH_SUPERVISOR_SLUGS])) {
             $creator = User::where('id', $loanCreatorId)->where('is_active', true)->first();
             if ($creator && $creator->hasAnyRole($eligibleRoles)) {
                 return $creator->id;

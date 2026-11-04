@@ -25,10 +25,11 @@
         'locations' => ['label' => 'Locations', 'num' => '01'],
         'banks' => ['label' => 'Banks', 'num' => '02'],
         'branches' => ['label' => 'Branches', 'num' => '03'],
-        'master-stages' => ['label' => 'Stage Master', 'num' => '04'],
-        'products' => ['label' => 'Products & Stages', 'num' => '05'],
-        'role-permissions' => ['label' => 'Role Permissions', 'num' => '06'],
-        'payout-config' => ['label' => 'Payout Config', 'num' => '07'],
+        'organization' => ['label' => 'Organization', 'num' => '04'],
+        'master-stages' => ['label' => 'Stage Master', 'num' => '05'],
+        'products' => ['label' => 'Products & Stages', 'num' => '06'],
+        'role-permissions' => ['label' => 'Role Permissions', 'num' => '07'],
+        'payout-config' => ['label' => 'Payout Config', 'num' => '08'],
     ];
     $activeTab = request('tab', 'locations');
 @endphp

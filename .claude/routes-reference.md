@@ -93,7 +93,7 @@ Data source for the DataTable is the existing `/dashboard/quotation-data` endpoi
 | GET | `/customers/{customer}/edit` | `customers.edit` | CustomerController@edit | manage_customers |
 | PUT | `/customers/{customer}` | `customers.update` | CustomerController@update | manage_customers |
 
-Visibility is scoped via `Customer::scopeVisibleTo($user)` — super-admin/admin with `view_all_loans` see all; branch_manager/bdh see customers whose loans fall in their assigned branches (via `user_branches` pivot); others see customers linked to loans they created, advise on, or hold a stage for.
+Visibility is scoped via `Customer::scopeVisibleTo($user)` — `view_all_loans` holders see all; `view_team_customers` holders also see customers whose loans fall in their team branches (`User::teamBranchIds()` — own `user_branches`, plus zone/region branches for Zonal/Regional Heads, all branches for admin/MD/BDH); everyone sees customers they created or linked to loans they created, advise on, or hold a stage for.
 
 ## Roles
 
@@ -151,6 +151,10 @@ Prefix `/loan-settings`. Require `auth` + (for writes) `manage_workflow_config`.
 | POST | `/loan-settings/products/{product}/locations` | `loan-settings.product-locations.save` | WorkflowConfigController@saveProductLocations |
 | POST | `/loan-settings/branches` | `loan-settings.branches.store` | WorkflowConfigController@storeBranch |
 | DELETE | `/loan-settings/branches/{branch}` | `loan-settings.branches.destroy` | WorkflowConfigController@destroyBranch |
+| POST | `/loan-settings/regions` | `loan-settings.regions.store` | WorkflowConfigController@storeRegion (Organization tab; create/edit; `manage_workflow_config`) |
+| DELETE | `/loan-settings/regions/{region}` | `loan-settings.regions.destroy` | WorkflowConfigController@destroyRegion (422 if the region has zones) |
+| POST | `/loan-settings/zones` | `loan-settings.zones.store` | WorkflowConfigController@storeZone (Organization tab; `region_id` required) |
+| DELETE | `/loan-settings/zones/{zone}` | `loan-settings.zones.destroy` | WorkflowConfigController@destroyZone (422 if the zone has branches) |
 | DELETE | `/loan-settings/products/{product}` | `loan-settings.products.destroy` | WorkflowConfigController@destroyProduct |
 | POST | `/loan-settings/master-stages` | `loan-settings.master-stages.save` | LoanSettingsController@saveMasterStages |
 | POST | `/loan-settings/locations` | `loan-settings.locations.store` | LoanSettingsController@storeLocation |
@@ -170,11 +174,11 @@ Prefix `/loan-settings`. Require `auth` + (for writes) `manage_workflow_config`.
 | GET | `/loans/{loan}` | `loans.show` | LoanController@show | view_loans **OR view_connector_loans** |
 | GET | `/loans/{loan}/timeline` | `loans.timeline` | LoanController@timeline | view_loans **OR view_connector_loans** |
 | GET | `/customers/lookup?pan=` | `customers.lookup` | CustomerController@lookup | view_customers (global PAN lookup for convert/edit autofill) |
-| POST | `/loans/{loan}/dme` | `loans.dme.update` | LoanController@updateDme | view_loans (+ role super_admin/admin/bdh enforced in controller; requires app_number complete) |
-| POST | `/loans/{loan}/docket-date` | `loans.docket-date.update` | LoanController@updateDocketDate | view_loans + edit_docket_date (requires sanction complete; mandatory reason; logs old→new to activity_log) |
+| POST | `/loans/{loan}/dme` | `loans.dme.update` | LoanController@updateDme | view_loans (+ `change_loan_dme` via `User::canChangeLoanDme()` in controller; requires app_number complete) |
+| POST | `/loans/{loan}/docket-date` | `loans.docket-date.update` | LoanController@updateDocketDate | view_loans + edit_docket_date (controller: `User::canEditLoanDocketDate($loan)` — loan branch must be in the user's team branches; requires sanction complete; mandatory reason; logs old→new to activity_log) |
 | GET | `/loans/{loan}/edit` | `loans.edit` | LoanController@edit | edit_loan |
 | PUT | `/loans/{loan}` | `loans.update` | LoanController@update | edit_loan |
-| POST | `/loans/{loan}/status` | `loans.update-status` | LoanController@updateStatus | edit_loan |
+| POST | `/loans/{loan}/status` | `loans.update-status` | LoanController@updateStatus | edit_loan (+ cancel / reactivate-rejected needs `cancel_reactivate_loan`) |
 | DELETE | `/loans/{loan}` | `loans.destroy` | LoanController@destroy | delete_loan |
 
 ## Loan Stages
@@ -189,7 +193,7 @@ CheckPermission is variadic: `permission:a,b` passes if the user holds EITHER. T
 | POST | `/loans/{loan}/stages/{stageKey}/status` | `loans.stages.status` | LoanStageController@updateStatus |
 | POST | `/loans/{loan}/stages/{stageKey}/assign` | `loans.stages.assign` | LoanStageController@assign |
 | POST | `/loans/{loan}/stages/{stageKey}/transfer` | `loans.stages.transfer` | LoanStageController@transfer (+`transfer_loan_stages`) |
-| POST | `/loans/{loan}/stages/{stageKey}/reject` | `loans.stages.reject` | LoanStageController@reject |
+| POST | `/loans/{loan}/stages/{stageKey}/reject` | `loans.stages.reject` | LoanStageController@reject (controller: `reject_loan` via `canRejectLoan()`) |
 | POST | `/loans/{loan}/stages/{stageKey}/query` | `loans.stages.query` | LoanStageController@raiseQuery |
 | POST | `/loans/{loan}/stages/{stageKey}/notes` | `loans.stages.notes` | LoanStageController@saveNotes |
 | POST | `/loans/{loan}/kfs/loan-amount` | `loans.kfs.amount.update` | LoanStageController@updateKfsLoanAmount (KFS owner/admin edits loan_amount; original preserved; `manage_loan_stages` + assignee check) |
@@ -246,7 +250,7 @@ CheckPermission is variadic: `permission:a,b` passes if the user holds EITHER. T
 | POST | `/loans-tools/disbursement-data/preview` | `loans.disbursement-data.preview` | @preview (dry-run; stashes the file, returns a token) |
 | POST | `/loans-tools/disbursement-data/import` | `loans.disbursement-data.import` | @import (applies by token) |
 
-Gated `permission:import_disbursement_data` (granted to no role) + a hard `super_admin` role check in the controller. Exports one row per active disbursed tranche; re-import rewrites the tranche + `disbursement_details.entries` JSON + amounts + bank/product + loan-level **Loan Advisor** / **Payout User** (resolved by name) via `DisbursementDataService` → `DisbursementService::processDisbursement` (re-resolves loan status/stages). A read-only **Payout Run** column flags tranches locked in a finalized run; delete is blocked for any payout-finalized tranche (`payout_run_id` or legacy `loan_payout_id`). `/loans-tools/*` prefix avoids the `/loans/{loan}` bind. See `.claude/services-reference.md`.
+Gated `permission:import_disbursement_data` (granted to no role, so effectively super_admin only via the permission bypass) + `abort_unless(User::canUseDisbursementData())` in the controller. Exports one row per active disbursed tranche; re-import rewrites the tranche + `disbursement_details.entries` JSON + amounts + bank/product + loan-level **Loan Advisor** / **Payout User** (resolved by name) via `DisbursementDataService` → `DisbursementService::processDisbursement` (re-resolves loan status/stages). A read-only **Payout Run** column flags tranches locked in a finalized run; delete is blocked for any payout-finalized tranche (`payout_run_id` or legacy `loan_payout_id`). `/loans-tools/*` prefix avoids the `/loans/{loan}` bind. See `.claude/services-reference.md`.
 
 ## Loan Remarks
 
@@ -362,15 +366,16 @@ Authorization handled inside the controller via `User::canImpersonate()` + `User
 Gating (in controller):
 - **Pipeline + Loan Report** — open to any user with the `view_reports` permission
   (granted to all roles). Data is scoped by `reportScope()`:
-  - `super_admin` / `admin` / `bdh` → all branches
-  - `branch_manager` → loans in their assigned branches
+  - `view_all_reports` (default admin / bdh / managing_director / CSE; super_admin bypass) → all branches
+  - `view_team_loans` → loans in their team branches (`User::teamBranchIds()`)
   - everyone else → only loans they have **touched** (same rule as
     `LoanDetail::scopeVisibleTo`: created, advisor, stage-assigned, or in
     transfer history). Branch/User filters are hidden for this scope, and a
     forged branch/user id cannot widen it (server re-applies the loan-id scope).
-- **Management Summary** — restricted to `super_admin` / `admin` / `bdh` only
-  (branch_manager and below get 403). Always full scope; supports an optional
-  branch filter for admins.
+- **Management Summary** — gated by `view_management_report`
+  (`User::canViewManagementReport()`; default admin / bdh / managing_director /
+  CSE; others get 403; the header / bottom-nav link uses the same check).
+  Always full scope; supports an optional branch filter.
 
 The Turnaround Time report was REMOVED 2026-07-07 (replaced by pipeline + management).
 

@@ -86,7 +86,7 @@
                     <a class="nav-dd-item {{ $ddActive('payouts.runs*') }}" href="{{ route('payouts.runs') }}">Payout Runs</a>
                     <a class="nav-dd-item {{ $ddActive('payouts.report') }}" href="{{ route('payouts.report') }}">Payout Report</a>
                     <a class="nav-dd-item {{ $ddActive('payouts.reconcile*') }}" href="{{ route('payouts.reconcile') }}">Payout Reconciliation</a>
-                    @if ($u->hasAnyRole(['super_admin', 'admin', 'bdh']))
+                    @if ($u->canViewManagementReport())
                         <a class="nav-dd-item {{ $ddActive('reports.management') }}" href="{{ route('reports.management') }}">Management Summary</a>
                     @endif
                 </div>

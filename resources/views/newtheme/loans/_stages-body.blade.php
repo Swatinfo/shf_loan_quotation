@@ -218,7 +218,7 @@
                 $roleLabels = \App\Models\Role::pluck('name', 'slug')->toArray();
                 $bankFilterRoles = ['bank_employee', 'office_employee'];
                 $locationRoles = ['bank_employee'];
-                $branchRoles = ['office_employee', 'loan_advisor', 'branch_manager', 'bdh'];
+                $branchRoles = ['office_employee', 'loan_advisor', 'client_service_executive', ...\App\Models\Role::BRANCH_SUPERVISOR_SLUGS];
                 $loanCityId = $loan->branch?->location_id;
                 $loanStateId = $loan->branch?->location?->parent_id;
             @endphp
@@ -262,7 +262,7 @@
                                 $u->hasAnyRole($branchRoles) &&
                                 $loan->branch_id &&
                                 $u->branches->isNotEmpty() &&
-                                !$u->branches->contains('id', $loan->branch_id)
+                                !$u->isTeamBranch($loan->branch_id)
                             ) {
                                 return false;
                             }
@@ -275,7 +275,7 @@
                             $assignment->assigned_to === auth()->id() ||
                             auth()
                                 ->user()
-                                ->hasAnyRole(['super_admin', 'admin']);
+                                ->canActOnAnyStage();
                     @endphp
                     @php
                         // parallel_processing parent is never directly actionable — sub-stages are
@@ -375,7 +375,7 @@
                                         $roleLabelsMap = [
                                             'task_owner' => 'Task Owner',
                                             'bank_employee' => 'Bank Employee',
-                                            'office_employee' => 'Office Employee',
+                                            'office_employee' => 'Bank Services Executive',
                                         ];
                                         $currentPhaseKey = match ($assignment->stage_key) {
                                             'rate_pf' => $assignment->getNotesData()['rate_pf_phase'] ?? '1',
@@ -415,13 +415,13 @@
                                         if (str_contains($role, 'Bank Employee')) {
                                             return 'shf-role-bg-bank-employee';
                                         }
-                                        if (str_contains($role, 'Office Employee')) {
+                                        if (str_contains($role, 'Bank Services Executive')) {
                                             return 'shf-role-bg-office-employee';
                                         }
-                                        if (str_contains($role, 'Branch Manager')) {
+                                        if (str_contains($role, 'Branch Head')) {
                                             return 'shf-role-bg-branch-manager';
                                         }
-                                        if (str_contains($role, 'Loan Advisor')) {
+                                        if (str_contains($role, 'Mortgage Advisor')) {
                                             return 'shf-role-bg-loan-advisor';
                                         }
                                         return 'shf-role-bg-task-owner';
@@ -431,22 +431,22 @@
                                         'document_selection',
                                         'document_collection',
                                         'app_number'
-                                            => 'Can transfer to: Loan Advisor, Branch Manager',
+                                            => 'Can transfer to: Mortgage Advisor, Branch Head',
                                         'bsm_osv' => 'Can transfer to: Bank Employee (same bank)',
                                         'legal_verification'
                                             => 'Phase auto-transfers between Task Owner ↔ Bank Employee',
-                                        'technical_valuation' => 'Phase auto-transfers: Task Owner → Office Employee',
-                                        'property_valuation' => 'Can transfer to: Office Employee, Branch Manager',
+                                        'technical_valuation' => 'Phase auto-transfers: Task Owner → Bank Services Executive',
+                                        'property_valuation' => 'Can transfer to: Bank Services Executive, Branch Head',
                                         'rate_pf'
-                                            => 'Phase auto-transfers: Loan Advisor → Bank Employee → Loan Advisor',
+                                            => 'Phase auto-transfers: Mortgage Advisor → Bank Employee → Mortgage Advisor',
                                         'sanction' => 'Phase auto-transfers: Task Owner → Bank Employee → Task Owner',
-                                        'docket' => 'Phase auto-transfers: Task Owner → Office Employee',
-                                        'kfs' => 'Can transfer to: Loan Advisor, Branch Manager, Office Employee',
-                                        'sanction_decision' => 'Escalation: Office Employee → Branch Manager → BDH',
+                                        'docket' => 'Phase auto-transfers: Task Owner → Bank Services Executive',
+                                        'kfs' => 'Can transfer to: Mortgage Advisor, Branch Head, Bank Services Executive',
+                                        'sanction_decision' => 'Escalation: Bank Services Executive → Branch Head → BDH',
                                         'esign' => 'Phase auto-transfers: Advisor → Bank → Advisor → Bank',
-                                        'disbursement' => 'Assigned to Office Employee (per product stage config)',
+                                        'disbursement' => 'Assigned to Bank Services Executive (per product stage config)',
                                         'otc_clearance'
-                                            => 'Can transfer to: Office Employee, Loan Advisor, Branch Manager',
+                                            => 'Can transfer to: Bank Services Executive, Mortgage Advisor, Branch Head',
                                         default => null,
                                     };
                                 @endphp
@@ -553,7 +553,7 @@
                                                         $u->hasAnyRole($branchRoles) &&
                                                         $loan->branch_id &&
                                                         $u->branches->isNotEmpty() &&
-                                                        !$u->branches->contains('id', $loan->branch_id)
+                                                        !$u->isTeamBranch($loan->branch_id)
                                                     ) {
                                                         return false;
                                                     }
@@ -566,7 +566,7 @@
                                                     $sub->assigned_to === auth()->id() ||
                                                     auth()
                                                         ->user()
-                                                        ->hasAnyRole(['super_admin', 'admin']);
+                                                        ->canActOnAnyStage();
                                             @endphp
                                             @php
                                                 $isSubActionable = $loan->status === 'active' && $isSubAssignee && $sub->status === 'in_progress';
@@ -984,29 +984,9 @@
                                                                                 $wfConfig['legal_verification'][
                                                                                     'phases'
                                                                                 ]['1']['role'] ?? 'bank_employee';
-                                                                            // Same authority as `LoanStageController::canSkipLegalBank()` —
-                                                                            // creator / advisor / branch_manager-or-bdh of the loan's branch.
+                                                                            // Same authority as `LoanStageController::canSkipLegalBank()`.
 $authUser = auth()->user();
-$canSkipLegalBank =
-    $authUser &&
-    ($authUser->hasRole('super_admin') ||
-        $authUser->hasPermission('waive_legal_verification') ||
-        $authUser->id ===
-            $loan->created_by ||
-        $authUser->id ===
-            $loan->assigned_advisor ||
-        ($authUser->hasAnyRole([
-            'branch_manager',
-            'bdh',
-        ]) &&
-            $loan->branch_id &&
-            $authUser
-                ->branches()
-                ->where(
-                    'branches.id',
-                                                                                                $loan->branch_id,
-                                                                                            )
-                                                                                            ->exists()));
+$canSkipLegalBank = $authUser && $authUser->canWaiveLegalVerification($loan);
                                                                         @endphp
                                                                         <div class="mt-2 border-top pt-2">
                                                                             <small class="text-muted d-block mb-2">Enter
@@ -1156,23 +1136,14 @@ $canSkipLegalBank =
                                                                         $tvEscHistory =
                                                                             $tvNotes['escalation_history'] ?? [];
                                                                         $tvUser = auth()->user();
-                                                                        $tvIsBM = $tvUser->hasRole('branch_manager');
-                                                                        $tvIsBDH = $tvUser->hasRole('bdh');
-                                                                        $tvIsAdm = $tvUser->hasAnyRole([
-                                                                            'super_admin',
-                                                                            'admin',
-                                                                        ]);
-                                                                        $tvLastRole = !empty($tvEscHistory)
-                                                                            ? $tvEscHistory[count($tvEscHistory) - 1][
-                                                                                    'to_role'
-                                                                                ] ?? null
+                                                                        $escSvc = app(\App\Services\StageEscalationService::class);
+                                                                        // Ladder: base → BH → ZH → RH → BDH → MD → admin (empty levels skipped).
+                                                                        $tvLevel = $escSvc->currentLevel($sub);
+                                                                        $tvIsAdm = $tvUser->canActOnAnyStage();
+                                                                        $tvCanDecide = $tvIsAdm || ($tvLevel !== 'base' && $tvUser->canDecideEscalatedStage());
+                                                                        $tvNext = ($tvLevel === 'base' || $tvCanDecide) && !$escSvc->isTerminal($sub)
+                                                                            ? $escSvc->nextTarget($loan, $sub, $tvUser->id)
                                                                             : null;
-                                                                        $tvLevel =
-                                                                            $tvLastRole === 'branch_manager'
-                                                                                ? 'bm'
-                                                                                : ($tvLastRole === 'bdh'
-                                                                                    ? 'bdh'
-                                                                                    : 'base');
                                                                     @endphp
                                                                     @if ($tvPhase === '1')
                                                                         {{-- Phase 1: Task owner sends for valuation --}}
@@ -1262,7 +1233,7 @@ $canSkipLegalBank =
                                                                                         class="shf-text-xs border-start border-2 border-warning ps-2 mb-1">
                                                                                         <strong>{{ $esc['from_user_name'] ?? 'Unknown' }}</strong>
                                                                                         →
-                                                                                        {{ ucfirst(str_replace('_', ' ', $esc['to_role'])) }}
+                                                                                        {{ $escSvc->roleLabel($esc['to_role']) }}
                                                                                         <small
                                                                                             class="text-muted ms-1">{{ $esc['date'] ?? '' }}</small>
                                                                                         @if (!empty($esc['remarks']))
@@ -1273,11 +1244,7 @@ $canSkipLegalBank =
                                                                                 @endforeach
                                                                             @endif
 
-                                                                            @if (
-                                                                                $tvIsAdm ||
-                                                                                    $tvLevel === 'base' ||
-                                                                                    ($tvLevel === 'bm' && $tvIsBM) ||
-                                                                                    (in_array($tvLevel, ['bm', 'bdh']) && ($tvIsBM || $tvIsBDH)))
+                                                                            @if ($tvNext || $tvCanDecide)
                                                                                 <div class="mb-2">
                                                                                     <label
                                                                                         class="shf-form-label shf-text-xs">Remarks</label>
@@ -1285,26 +1252,17 @@ $canSkipLegalBank =
                                                                                         placeholder="Required for escalation or rejection..."></textarea>
                                                                                 </div>
                                                                                 <div class="d-flex flex-wrap gap-2">
-                                                                                    {{-- Escalate to BM — base level (or admin) --}}
-                                                                                    @if ($tvIsAdm || $tvLevel === 'base')
+                                                                                    {{-- Escalate to the next available level (BH → ZH → RH → BDH → MD → admin) --}}
+                                                                                    @if ($tvNext)
                                                                                         <button
                                                                                             class="btn-accent-sm shf-btn-warning shf-decision-action"
                                                                                             data-loan-id="{{ $loan->id }}"
                                                                                             data-stage="technical_valuation"
-                                                                                            data-action="escalate_to_bm">Escalate
-                                                                                            to BM</button>
+                                                                                            data-action="escalate">Escalate
+                                                                                            to {{ $tvNext['label'] }}</button>
                                                                                     @endif
-                                                                                    {{-- Escalate to BDH — only BM at BM level (or admin) --}}
-                                                                                    @if ($tvIsAdm || ($tvLevel === 'bm' && $tvIsBM))
-                                                                                        <button
-                                                                                            class="btn-accent-sm shf-btn-warning shf-decision-action"
-                                                                                            data-loan-id="{{ $loan->id }}"
-                                                                                            data-stage="technical_valuation"
-                                                                                            data-action="escalate_to_bdh">Escalate
-                                                                                            to BDH</button>
-                                                                                    @endif
-                                                                                    {{-- Reject — BM/BDH at escalated level (or admin) --}}
-                                                                                    @if ($tvIsAdm || (in_array($tvLevel, ['bm', 'bdh']) && ($tvIsBM || $tvIsBDH)))
+                                                                                    {{-- Reject — escalated-level decision maker (or act_on_any_stage) --}}
+                                                                                    @if ($tvCanDecide)
                                                                                         <button
                                                                                             class="btn-accent-sm shf-btn-danger-alt shf-decision-action"
                                                                                             data-loan-id="{{ $loan->id }}"
@@ -1374,24 +1332,14 @@ $canSkipLegalBank =
                                                                         $sdEscHistory =
                                                                             $sdNotes['escalation_history'] ?? [];
                                                                         $sdUser = auth()->user();
-                                                                        $sdIsBM = $sdUser->hasRole('branch_manager');
-                                                                        $sdIsBDH = $sdUser->hasRole('bdh');
-                                                                        $sdIsAdm = $sdUser->hasAnyRole([
-                                                                            'super_admin',
-                                                                            'admin',
-                                                                        ]);
+                                                                        $escSvc = app(\App\Services\StageEscalationService::class);
                                                                         // Escalation level from history (independent of base role).
-                                                                        $sdLastRole = !empty($sdEscHistory)
-                                                                            ? $sdEscHistory[count($sdEscHistory) - 1][
-                                                                                    'to_role'
-                                                                                ] ?? null
+                                                                        $sdLevel = $escSvc->currentLevel($sub);
+                                                                        $sdIsAdm = $sdUser->canActOnAnyStage();
+                                                                        $sdCanDecide = $sdIsAdm || ($sdLevel !== 'base' && $sdUser->canDecideEscalatedStage());
+                                                                        $sdNext = ($sdLevel === 'base' || $sdCanDecide) && !$escSvc->isTerminal($sub)
+                                                                            ? $escSvc->nextTarget($loan, $sub, $sdUser->id)
                                                                             : null;
-                                                                        $sdLevel =
-                                                                            $sdLastRole === 'branch_manager'
-                                                                                ? 'bm'
-                                                                                : ($sdLastRole === 'bdh'
-                                                                                    ? 'bdh'
-                                                                                    : 'base');
                                                                     @endphp
                                                                     <div class="mt-2 border-top pt-2">
                                                                         @if (!empty($sdEscHistory))
@@ -1403,7 +1351,7 @@ $canSkipLegalBank =
                                                                                     class="shf-text-xs border-start border-2 border-warning ps-2 mb-1">
                                                                                     <strong>{{ $esc['from_user_name'] ?? 'Unknown' }}</strong>
                                                                                     →
-                                                                                    {{ ucfirst(str_replace('_', ' ', $esc['to_role'])) }}
+                                                                                    {{ $escSvc->roleLabel($esc['to_role']) }}
                                                                                     <small
                                                                                         class="text-muted ms-1">{{ $esc['date'] ?? '' }}</small>
                                                                                     @if (!empty($esc['remarks']))
@@ -1436,30 +1384,19 @@ $canSkipLegalBank =
                                                                                 </svg> Approve
                                                                             </button>
 
-                                                                            {{-- Escalate to BM — base level (or admin) --}}
-                                                                            @if ($sdIsAdm || $sdLevel === 'base')
+                                                                            {{-- Escalate to the next available level (BH → ZH → RH → BDH → MD → admin) --}}
+                                                                            @if ($sdNext)
                                                                                 <button
                                                                                     class="btn-accent-sm shf-btn-warning shf-decision-action"
                                                                                     data-loan-id="{{ $loan->id }}"
                                                                                     data-stage="sanction_decision"
-                                                                                    data-action="escalate_to_bm">
-                                                                                    Escalate to BM
+                                                                                    data-action="escalate">
+                                                                                    Escalate to {{ $sdNext['label'] }}
                                                                                 </button>
                                                                             @endif
 
-                                                                            {{-- Escalate to BDH — only BM at BM level (or admin) --}}
-                                                                            @if ($sdIsAdm || ($sdLevel === 'bm' && $sdIsBM))
-                                                                                <button
-                                                                                    class="btn-accent-sm shf-btn-warning shf-decision-action"
-                                                                                    data-loan-id="{{ $loan->id }}"
-                                                                                    data-stage="sanction_decision"
-                                                                                    data-action="escalate_to_bdh">
-                                                                                    Escalate to BDH
-                                                                                </button>
-                                                                            @endif
-
-                                                                            {{-- Reject — BM/BDH at escalated level (or admin) --}}
-                                                                            @if ($sdIsAdm || (in_array($sdLevel, ['bm', 'bdh']) && ($sdIsBM || $sdIsBDH)))
+                                                                            {{-- Reject — escalated-level decision maker (or act_on_any_stage) --}}
+                                                                            @if ($sdCanDecide)
                                                                                 <button
                                                                                     class="btn-accent-sm shf-btn-danger-alt shf-decision-action"
                                                                                     data-loan-id="{{ $loan->id }}"
@@ -1482,15 +1419,7 @@ $canSkipLegalBank =
                                                             @php
                                                                 $lwUser = auth()->user();
                                                                 $lwPhase = $sub->getNotesData()['legal_phase'] ?? '1';
-                                                                $legalWaiveAllowed =
-                                                                    $lwUser &&
-                                                                    ($lwUser->hasRole('super_admin') ||
-                                                                        $lwUser->hasPermission('waive_legal_verification') ||
-                                                                        $loan->created_by === $lwUser->id ||
-                                                                        $loan->assigned_advisor === $lwUser->id ||
-                                                                        ($lwUser->hasAnyRole(['branch_manager', 'bdh']) &&
-                                                                            $loan->branch_id &&
-                                                                            $lwUser->branches()->where('branches.id', $loan->branch_id)->exists()));
+                                                                $legalWaiveAllowed = $lwUser && $lwUser->canWaiveLegalVerification($loan);
                                                                 // The Phase-1 assignee already sees the waive in the panel above.
                                                                 $lwAlreadyShown = $isSubAssignee && $lwPhase === '1';
                                                             @endphp
@@ -1596,7 +1525,7 @@ $canSkipLegalBank =
                                                                             in_array($q->status, ['pending', 'responded'], true) &&
                                                                                 ($q->raised_by === auth()->id() ||
                                                                                     $sub->assigned_to === auth()->id() ||
-                                                                                    auth()->user()->hasAnyRole(['super_admin', 'admin'])))
+                                                                                    auth()->user()->canResolveAnyQuery()))
                                                                             <button
                                                                                 class="btn-accent-sm mt-1 shf-query-resolve shf-text-2xs shf-btn-success"
                                                                                 data-url="{{ route('loans.queries.resolve', $q) }}">
@@ -1668,8 +1597,7 @@ $canSkipLegalBank =
                                                                     $sub->status === 'in_progress' &&
                                                                         $sub->assigned_to &&
                                                                         !in_array($subKey, ['sanction_decision', 'legal_verification']) &&
-                                                                        auth()->user()->hasPermission('transfer_loan_stages') &&
-                                                                        !auth()->user()->hasAnyRole(['bank_employee', 'office_employee']))
+                                                                        auth()->user()->canTransferLoanStages())
                                                                     @php $transferUsers = $subUsers->where('id', '!=', $sub->assigned_to); @endphp
                                                                     @if ($transferUsers->isNotEmpty())
                                                                         <select
@@ -2624,7 +2552,7 @@ $canSkipLegalBank =
                                                     @if (
                                                         $loan->status === 'active' &&
                                                             ($loan->canEditStage('sanction') ||
-                                                                auth()->user()->hasAnyRole(['super_admin', 'admin', 'bdh', 'branch_manager'])))
+                                                                auth()->user()->canOverrideSanctionStage()))
                                                         <button type="button"
                                                             class="btn-accent-sm mt-2 shf-edit-saved shf-text-2xs shf-btn-gray"
                                                             data-target="#edit-sanction">
@@ -3232,7 +3160,7 @@ $canSkipLegalBank =
                                                 );
                                                 $isOtcAssignee =
                                                     $assignment->assigned_to === auth()->id() ||
-                                                    auth()->user()->hasAnyRole(['super_admin', 'admin']);
+                                                    auth()->user()->canActOnAnyStage();
                                                 $otcEditable =
                                                     $isOtcAssignee &&
                                                     $assignment->status === 'in_progress' &&
@@ -3326,20 +3254,20 @@ $canSkipLegalBank =
                                                         every cheque is cleared or skipped.</div>
                                                 @endif
 
-                                                {{-- OTC: Transfer to Office Employee option (only when a cheque OTC is pending, non-office roles) --}}
-                                                @if ($otcPending > 0 && $otcEditable && !auth()->user()->hasRole('office_employee'))
+                                                {{-- OTC: Transfer to Bank Services Executive option (only when a cheque OTC is pending, non-office roles) --}}
+                                                @if ($otcPending > 0 && $otcEditable && auth()->user()->canTransferLoanStages())
                                                     <div class="mt-2 border-top pt-2">
                                                         <small class="fw-semibold text-muted d-block mb-2">Or transfer to
-                                                            Office Employee:</small>
+                                                            Bank Services Executive:</small>
                                                         <div class="d-flex align-items-center gap-2 flex-wrap">
                                                             <select class="shf-input shf-input-sm shf-transfer-user"
                                                                 data-stage="otc_clearance" data-role="office_employee"
                                                                 data-loan-id="{{ $loan->id }}" style="max-width:220px">
-                                                                <option value="">Select Office Employee...</option>
+                                                                <option value="">Select Bank Services Executive...</option>
                                                             </select>
                                                             <button class="btn-accent-outline btn-accent-sm shf-otc-transfer"
                                                                 data-loan-id="{{ $loan->id }}">
-                                                                Transfer to Office Employee
+                                                                Transfer to Bank Services Executive
                                                             </button>
                                                         </div>
                                                     </div>
@@ -3434,7 +3362,7 @@ $canSkipLegalBank =
                                                     in_array($q->status, ['pending', 'responded'], true) &&
                                                         ($q->raised_by === auth()->id() ||
                                                             $assignment->assigned_to === auth()->id() ||
-                                                            auth()->user()->hasAnyRole(['super_admin', 'admin'])))
+                                                            auth()->user()->canResolveAnyQuery()))
                                                     <button
                                                         class="btn-accent-sm mt-1 shf-query-resolve shf-text-2xs shf-btn-success"
                                                         data-url="{{ route('loans.queries.resolve', $q) }}">
@@ -3493,7 +3421,7 @@ $canSkipLegalBank =
                                         $assignment->stage_key !== 'parallel_processing')
                                     <div class="mt-2 d-flex gap-2 flex-wrap align-items-center">
                                         @if ($assignment->status === 'in_progress')
-                                            @if (auth()->user()->hasAnyRole(['super_admin', 'admin', 'branch_manager', 'bdh']))
+                                            @if (auth()->user()->canRejectLoan())
                                                 <button class="btn-accent-sm shf-reject-btn shf-btn-danger"
                                                     data-loan-id="{{ $loan->id }}"
                                                     data-stage="{{ $assignment->stage_key }}">
@@ -3534,8 +3462,7 @@ $canSkipLegalBank =
                                         @if (
                                             $assignment->status === 'in_progress' &&
                                                 $assignment->assigned_to &&
-                                                auth()->user()->hasPermission('transfer_loan_stages') &&
-                                                !auth()->user()->hasAnyRole(['bank_employee', 'office_employee']))
+                                                auth()->user()->canTransferLoanStages())
                                             @php $mainTransferUsers = $stageUsers->where('id', '!=', $assignment->assigned_to); @endphp
                                             @if ($mainTransferUsers->isNotEmpty())
                                                 <div class="d-inline-flex align-items-center gap-1">

@@ -78,7 +78,7 @@
             <a class="shf-more-item" href="{{ route('reports.loans') }}">Loan Report</a>
             <a class="shf-more-item" href="{{ route('payouts.report') }}">Payout Report</a>
             <a class="shf-more-item" href="{{ route('payouts.reconcile') }}">Payout Reconciliation</a>
-            @if ($u->hasAnyRole(['super_admin', 'admin', 'bdh']))
+            @if ($u->canViewManagementReport())
                 <a class="shf-more-item" href="{{ route('reports.management') }}">Management Summary</a>
             @endif
         @endif

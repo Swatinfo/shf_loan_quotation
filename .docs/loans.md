@@ -36,7 +36,7 @@ Complete list: `.claude/routes-reference.md`. Summary:
 
 Static:
 - `LoanDetail::generateLoanNumber()` → `SHF-YYYYMM-NNNN` (zero-padded incrementing)
-- `LoanDetail::userRoleSlug($user)` → primary workflow role slug (priority: bank_employee → office_employee → bdh → branch_manager → loan_advisor)
+- `LoanDetail::userRoleSlug($user)` → primary workflow role slug (priority: bank_employee → office_employee → bdh → regional_head → zonal_head → branch_manager → loan_advisor, else first non-admin role)
 - `LoanDetail::roleSuffix($slug)` → "Bank Review", "Office", "BDH", "SHF"
 - `LoanDetail::stageBadgeClass($stageKey)` → CSS class for stage badge
 
@@ -47,9 +47,12 @@ Static:
 1. If user has `view_all_loans` permission → sees everything
 2. Else OR-union:
    - Own loans (`created_by = user` OR `assigned_advisor = user`)
-   - Loans where the user has any `StageAssignment` (currently assigned to a stage)
-   - If `branch_manager` or `bdh`: loans in their branches (via `user_branches` pivot)
+   - Loans where the user has any `StageAssignment` — only for the operational roles `loan_advisor` / `bank_employee` / `office_employee` / `client_service_executive`
+   - If the user has `view_team_loans`: loans in their team branches (`User::teamBranchIds()` — own `user_branches`; plus every branch of their zones for Zonal Heads and of their regions' zones for Regional Heads; all branches for admin / MD / BDH)
    - If `bank_employee` or `office_employee`: loans where they appear in `stage_transfers` history (transferred_from or transferred_to)
+   - If the user has `view_connector_loans`: loans created from their own quotations (`quotation.user_id`)
+
+Single-loan access (`LoanController` / `LoanStageController` `authorizeView`) uses `User::canViewLoan($loan)`: `view_all_loans`, OR creator / advisor, OR any stage assignment on the loan, OR `view_team_loans` + loan branch in the team, OR `view_connector_loans` + own quotation.
 
 The DataTable endpoint (`/loans/data`) applies this scope before filtering/pagination.
 
@@ -61,14 +64,14 @@ Statuses (from `LoanDetail::STATUS_*` constants):
 - `partial_completed` — **(2026-10-28)** every tranche so far is OTC-settled but the gross is below the target and the loan was not marked fully disbursed — awaiting the next disbursement. System-managed, in-flight (in `IN_FLIGHT_STATUSES`), stored (was a derived label before). A one-time status-only migration (`2026_10_28_184008`) moved existing settled-but-short `partial_disbursed` loans here.
 - `partial_disbursed` — **(2026-10-05)** disbursement started but loan not yet fully disbursed + OTC-settled; since 2026-10-28 specifically: at least one cheque OTC is still pending. Monotonic in-flight state, system-managed by `DisbursementService::syncDisbursementState` (never set via the manual status endpoint). Counts as "active" everywhere (`scopeActive`, listings, dashboards, reports). Stages/disbursement remain actionable.
 - `on_hold` — paused; stages read-only, basic info read-only
-- `cancelled` — terminal (soft); can be reactivated by super_admin / admin / branch_manager / bdh
+- `cancelled` — terminal (soft); can be reactivated by holders of `cancel_reactivate_loan` (default admin, MD, BDH, RH, ZH, Branch Head, CSE; super_admin bypass)
 - `rejected` — terminal (from `sanction_decision` or explicit stage rejection); includes `rejected_stage` + `rejection_reason`
 - `completed` — terminal success; set by `syncDisbursementState` once the loan is fully disbursed (cumulative ≥ sanctioned target OR marked full) AND every disbursement tranche is OTC-settled (cleared/skipped)
 
 ### Status transitions (`LoanController::updateStatus`)
 
 - `active` → `on_hold` (any editor)
-- `active` → `cancelled` (super_admin/admin/branch_manager/bdh only)
+- `active` → `cancelled` (`cancel_reactivate_loan` via `User::canCancelOrReactivateLoan()`; same check hides the buttons on the show view)
 - `on_hold` → `active`
 - `cancelled` → `active` (reactivate, same elevated permission set)
 - `rejected` → `active` (reactivate — clears `rejected_*` fields, restores rejected stages to in_progress, recalculates progress)
@@ -259,7 +262,7 @@ Each tranche is also mirrored into the **`disbursement_entries` table** (json en
 - `docket` — consolidated filter with two flavors:
   - **Date-range options** (`overdue / due_today / due_soon / due_15 / due_month / custom`) operate on an **effective docket date** computed inline as `COALESCE(loan_details.expected_docket_date, app_number.notes.custom_docket_date, today + app_number.notes.docket_days_offset)`. Pre-sanction loans surface using their tentative `today + offset` so users can plan ahead; the authoritative column itself is only written when `sanction` completes (`LoanStageService::handleStageCompletion`).
 
-**Docket-date override** — once `sanction` is complete and while the loan is **not `completed`**, holders of the `edit_docket_date` permission (default: super_admin/admin/branch_manager/bdh) can correct `loan_details.expected_docket_date` directly (completed loans hide the control and the endpoint returns 422). UI: a "Change/Set Docket Date" button in the header action row of both the loan **view** page and the loan **stages** page (the shared `newtheme.loans._docket-date-modal` partial — themed SweetAlert modal + Bootstrap datepicker). Endpoint `POST /loans/{loan}/docket-date` (`loans.docket-date.update`, `LoanController@updateDocketDate`) requires a **mandatory reason** and a date **≥ today** (`bail` + closure — `after_or_equal:today` mis-parses `d/m/Y`), records the old → new change + reason to `activity_log` (`change_docket_date`), and does **not** touch `due_date`. The app_number **custom docket date** (`docket_days_offset = 0`) is likewise constrained to ≥ today, enforced in `LoanStageController::getFieldErrors` and the datepicker `min_date`.
+**Docket-date override** — once `sanction` is complete and while the loan is **not `completed`**, users for whom `User::canEditLoanDocketDate($loan)` is true — `edit_docket_date` permission (default: admin, managing_director, bdh, regional_head, zonal_head, branch_manager; **not** CSE; super_admin bypass) **AND** the loan's branch within their `teamBranchIds()` (so a Branch Head only for their branches, a Zonal/Regional Head for their zone/region; BDH / MD / admin everywhere) — can correct `loan_details.expected_docket_date` directly (completed loans hide the control and the endpoint returns 422). UI: a "Change/Set Docket Date" button in the header action row of both the loan **view** page and the loan **stages** page (the shared `newtheme.loans._docket-date-modal` partial — themed SweetAlert modal + Bootstrap datepicker). Endpoint `POST /loans/{loan}/docket-date` (`loans.docket-date.update`, `LoanController@updateDocketDate`; route keeps `permission:edit_docket_date` middleware, controller + `LoanController::show` / `LoanStageController::index` and the show / stages views use `canEditLoanDocketDate`; the old `User::canEditDocketDate()` was removed) requires a **mandatory reason** and a date **≥ today** (`bail` + closure — `after_or_equal:today` mis-parses `d/m/Y`), records the old → new change + reason to `activity_log` (`change_docket_date`), and does **not** touch `due_date`. The app_number **custom docket date** (`docket_days_offset = 0`) is likewise constrained to ≥ today, enforced in `LoanStageController::getFieldErrors` and the datepicker `min_date`.
 
 **Read-only stage detail for all viewers** — on the stages page, the main-stage financial detail (rate_pf / sanction / docket / disbursement figures) used to be wrapped in `@if ($stageEditable)` (= `$isMainAssignee`), so only the assignee/admin saw it. It's now split: `$stageViewable = status ∈ {in_progress, completed}` gates a read-only view, `$stageEditable = $stageViewable && $isMainAssignee` still gates every form/button. Non-assignee viewers (anyone who can open the loan) get the same figures via the `newtheme.loans._stage-readonly-detail` partial (`@elseif ($stageViewable)`), which contains **no** forms/inputs/buttons — important because stage-action endpoints are gated by the `manage_loan_stages` permission (not by assignee), so the blade's assignee-gating is the real guard against non-assignees acting. Covered by `StageReadonlyDetailTest`.
   - **Commitment-type options** (`s_plus_1 / s_plus_2 / s_plus_3`) match `JSON_UNQUOTE(JSON_EXTRACT(app_number.notes, '$.docket_days_offset'))` against `'1' / '2' / '3'`. Date-agnostic — finds all S+N commitments regardless of where the loan is in the workflow.
@@ -272,15 +275,18 @@ Search: `loan_number`, `application_number`, `customer_name`, `bank_name`, `cust
 
 Results include **App #** (`application_number`, `—` when unset — column + mobile-card row in `loans.js`), formatted amount, docket urgency badges, stage badge (with role suffix), **Owner** (`current_owner` = advisor/creator + time-with-owner), **Task Owner** (`current_task_owners` joined by `, ` → plain text `task_owner_info`; lists every active-stage assignee, i.e. all in-progress parallel sub-stage owners during `parallel_processing`), status, actions (edit/delete per permission). Column padding is compacted (`.lx-results .tbl` = `6px 8px`, scoped so other `.tbl` tables are unaffected).
 
-## Branch manager / BDH notes
+## Branch Head / hierarchy notes
 
-- `view_all_loans` is **not** the default for BM/BDH. They see branch loans via the `scopeVisibleTo` OR-union (user_branches pivot).
-- Only **super_admin** or users explicitly granted `view_all_loans` see cross-branch data.
+- `view_all_loans` is **not** the default for Branch Head / ZH / RH / BDH. They see team loans via `view_team_loans` in the `scopeVisibleTo` OR-union, scoped by `User::teamBranchIds()` (BDH: every branch).
+- super_admin, users granted `view_all_loans`, and all-branch roles holding `view_team_loans` (BDH / MD) see cross-branch data.
+- DME change needs `change_loan_dme` (`canChangeLoanDme()`); rejecting needs `reject_loan` (`canRejectLoan()`); sanction edit override needs `override_sanction_stage`; acting on any stage / OTC / KFS amount needs `act_on_any_stage` (admin / MD). All-branch pickers on the loan / quotation forms need `view_all_branches`.
 
 ## Reports (2026-07-07)
 
-Three report pages, all role-gated (no permission slug) to super_admin/admin/**bdh** (all
-branches) and branch_manager (own branches, re-applied server-side); other roles 403.
+Three report pages. Pipeline + Loan Report need `view_reports` and are scoped by
+`reportScope()`: `view_all_reports` → all branches; `view_team_loans` → team branches
+(re-applied server-side); everyone else → loans they can see. The Management Summary
+needs `view_management_report` (default admin / bdh / managing_director / CSE); others 403.
 The old Turnaround Time report was removed — its corrected TAT math lives on as the
 Completed-view TAT column in the Pipeline report.
 
@@ -322,8 +328,8 @@ filter deliberately: they are current-state).
 Standalone report of sanctioned/disbursed loans (`ReportController::loanReport/loanReportData`).
 
 - **Access**: any user with `view_reports` (granted to all roles); data narrowed by
-  `reportScope()` — super_admin/admin/**bdh** → all branches; branch_manager → own
-  `user_branches` branches (re-applied server-side, forged `branch_id` values cannot
+  `reportScope()` — `view_all_reports` → all branches; `view_team_loans` → team
+  branches (`teamBranchIds()`, re-applied server-side, forged `branch_id` values cannot
   leak); everyone else → only loans they have touched.
 - **Status select** (required, default `Sanctioned`, no "All"): `sanctioned` →
   completed `sanction` stage-assignment (the amount may still be NULL until docket

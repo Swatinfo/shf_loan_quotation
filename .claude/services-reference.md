@@ -181,7 +181,7 @@ breakdown" block (see `.docs/dashboard.md`). No constructor deps.
 - `loanIdsFor(User, string $scope, ?int $userId, string $period, string $section, string $bucket, ?string $from=null, ?string $to=null): array` — exact loan IDs for one bucket; powers the loan-list click-through (`LoanController@loanData` `whereIn`).
 - `allowedScopes(User)`, `canFilterByUser(User)`, `userOptions(User)` — role/permission-driven UI metadata.
 - **Classification** is single-pass in PHP by **precedence** (first match wins) so buckets are mutually exclusive within a section. Query bucket = active (`pending`/`responded`) `StageQuery` on that `stage_key`; Completed/Rejected beat Query. OTC bucket absorbs every completed loan; a `partial_disbursed` loan (fully disbursed but OTC pending, or still partial) has entries and is not completed, so it classifies under the **Cheque/Transfer Entry** bucket until it completes — no classifier change was needed for per-entry OTC (status-agnostic load + entries-based buckets). **Amounts**: `loan_amount` except Disbursement (Spill/Logged-in = `sanctioned_amount`; Cheque/Transfer + OTC = summed active `disbursement_entries`).
-- Scope + selected-user **re-authorised server-side** (`view_all_loans` → `all`; BM/BDH → own+branch and only their branch users). Cohort = `created_at` window (preset days, all-time, or custom from/to). 60s per-block cache.
+- Scope + selected-user **re-authorised server-side** (`view_all_loans` → `all`; `view_team_loans` → own + branch, where "branch" = `User::teamBranchIds()` (own branches, plus zone/region branches for Zonal/Regional Heads) and the user dropdown lists only users of those branches; `view_connector_loans` adds loans from the connector's own quotations to the own scope). Cohort = `created_at` window (preset days, all-time, or custom from/to). 60s per-block cache.
 
 ## LoanConversionService
 
@@ -273,7 +273,7 @@ Orchestration logic:
 - `skipStage(LoanDetail, string, ?int $userId)` — marks skipped
 - `autoAssignStage(LoanDetail, string): ?StageAssignment` — uses `findBestAssignee()`
 - `autoAssignParallelSubStages(LoanDetail)` — only starts `app_number` first; rest wait
-- `findBestAssignee(stageKey, branchId, bankId, productId, creatorId, advisorId): ?int` — priority: product_stage_users → advisor → bank default per city → bank employee per branch → any bank employee → default OE for branch → creator → fallback role match
+- `findBestAssignee(stageKey, branchId, bankId, productId, creatorId, advisorId): ?int` — first strips `Role::MANUAL_ASSIGNMENT_ONLY_SLUGS` (`client_service_executive`, `managing_director`) from the stage's eligible roles (they are never auto-assigned, even where Loan Settings makes them eligible; returns null if nothing is left); then priority: product_stage_users → advisor → bank default per city → bank employee per branch → any bank employee → default OE for branch → creator → fallback role match
 - `transferStage(LoanDetail, string, int $toUserId, ?string $reason)` — updates assignment, creates StageTransfer. **Throws `RuntimeException` if the stage has an open query (`hasPendingQueries()`)** — a stage cannot be handed off until its query is resolved (mirrors the completion guard; single chokepoint for the generic transfer, all multi-phase `send_*` actions, and escalation). Controllers return a clean 422.
 
 ### Config propagation (2026-08-31)
@@ -297,6 +297,21 @@ Pushes admin stage/task-owner config edits onto in-flight loans instead of only 
 `resetToStage(LoanDetail, string $stageKey, ?int $phase = null, ?string $variant = null): array` — rewinds a loan to `$stageKey`: target → `in_progress` (assignee via `resolveResetUsers`), all later stages → `pending`, re-opens `parallel_processing` when the target is a sub-stage, clears dependent data (disbursement/valuation rows, `application_number`, `expected_docket_date`, `is_sanctioned`, `disbursed_amount`, each only when the target is at/before its producing stage), then `recalculateProgress`. Status resets to `active` (reverting `partial_disbursed`); the disbursement row + its `disbursement_entries` (incl. per-entry OTC) + `completion_intent` are cascade-deleted. Phased stages default to entry phase 1. Returns log lines. Destructive/irreversible. Shared by the `loan:set-stage` command and the permission-gated `LoanStageController@resetStage` web action (`User::canResetLoanStages()` → `hasPermission('reset_loan_stages')`).
 
 `resolveResetUsers(LoanDetail): array` — `{task_owner, bank_employee, office_employee, branch_manager, bdh}` default user IDs for the loan (product-stage → bank/branch default → any active fallback).
+
+---
+
+## StageEscalationService (2026-11-04)
+
+`app/Services/StageEscalationService.php` — escalation ladder for `sanction_decision` + `technical_valuation`, used by `LoanStageController::decisionAction` (see `.docs/workflow-developer.md` → Escalation ladder). No constructor deps.
+
+Ladder: base → `branch_manager` → `zonal_head` → `regional_head` → `bdh` → `managing_director` → `admin` (`Role::ESCALATION_CHAIN`, level keys `bm`/`zh`/`rh`/`bdh`/`md`/`admin`). CSE and other staff roles are never targets.
+
+- `currentLevel(StageAssignment): string` — `'base'` or a level key, from the last `to_role` (role slug) in `notes.escalation_history` (pre-ladder history `branch_manager` / `bdh` still maps).
+- `currentRole(StageAssignment): ?string` — role slug holding the escalation (null at base).
+- `nextTarget(LoanDetail, StageAssignment, ?int $excludeUserId): ?array{role, level, label, user_id}` — first role above the current one with an active candidate (lowest user id), excluding the acting user; empty levels are skipped; null when nobody is available.
+- `isTerminal(StageAssignment): bool` — at `admin`.
+- `candidates(LoanDetail, string $role): Builder` — active users of the role; Branch / Zonal / Regional Head filtered by `User::coveringBranch($loan->branch_id)` (`user_branches`, zone of the branch, region of the zone); BDH / MD / admin = anyone active. Also validates a manual `transfer_to`.
+- `roleLabel(string): string` — "Branch Head", "Zonal Head", "Regional Head", "BDH", "Managing Director", "Admin" (drives the "Escalate to {label}" button).
 
 ---
 
@@ -403,7 +418,7 @@ A non-resolved query (`pending` or `responded` — response not required) can be
 
 - the **raiser** (`stage_queries.raised_by`), or
 - the **current assignee** of the query's stage (`StageAssignment.assigned_to`), or
-- **admin / super_admin**.
+- a holder of **`resolve_any_query`** (`User::canResolveAnyQuery()`; default admin / managing_director; super_admin bypass).
 
 Enforced in `LoanStageController::resolveQuery()` (403 otherwise; 422 if already resolved) and mirrored by the Resolve button conditions in `loans/_stages-body.blade.php` (sub-stage + main-stage sites). The current-assignee-can-resolve rule lets whoever holds the stage close an open query. **A stage with an open query cannot be transferred or handed off** (`transferStage()` throws; see above) — the assignee must resolve the query first, both to complete AND to transfer.
 

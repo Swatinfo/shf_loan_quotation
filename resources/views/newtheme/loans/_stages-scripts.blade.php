@@ -1223,7 +1223,7 @@
                     return;
                 }
 
-                if (action.startsWith('escalate_') && (!remarks || !remarks.trim())) {
+                if (action.startsWith('escalate') && (!remarks || !remarks.trim())) {
                     var $textarea = $card.find('.shf-decision-remarks');
                     $textarea.addClass('is-invalid');
                     $textarea.next('.shf-client-error').remove();
@@ -1298,7 +1298,7 @@
                     });
             });
 
-            // OTC: Transfer to Office Employee
+            // OTC: Transfer to Bank Services Executive
             $(document).on('click', '.shf-otc-transfer', function() {
                 var $btn = $(this);
                 var loanId = $btn.data('loan-id');
@@ -1319,7 +1319,7 @@
                 $.post('/loans/' + loanId + '/stages/otc_clearance/transfer', {
                         _token: csrfToken,
                         user_id: userId,
-                        reason: 'OTC transfer to Office Employee'
+                        reason: 'OTC transfer to Bank Services Executive'
                     })
                     .done(function(r) {
                         if (r.success) {

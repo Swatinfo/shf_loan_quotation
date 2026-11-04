@@ -197,3 +197,23 @@ deleted automatically.
 Restore if ever needed: `gunzip -c storage/app/backups/<file>.sql.gz | mysql -u <user> -p <database>`.
 
 Then recreate payouts from **Payout Runs** for each period.
+
+## Organisation hierarchy rollout (2026-11-04)
+
+Migrations `2026_11_04_165535_create_org_hierarchy_tables` (regions, zones, `branches.zone_id`, `user_zones`, `user_regions`, `roles.hierarchy_level`) and `2026_11_04_165536_seed_organization_hierarchy` (runs `OrganizationHierarchySeeder`). The seeder is idempotent and re-runs never undo permission-matrix edits; see `database.md` → Seeder flow for what it changes on the first run (new roles MD/CSE, 15 new permissions + default grants, `reject_loan` / `transfer_loan_stages` / `import_disbursement_data` revokes, stage eligibility, Region "Gujarat" → Zone "Saurashtra" with every branch and non-admin user).
+
+**Deploy order on production:**
+
+```bash
+php artisan migrate                                                       # schema + OrganizationHierarchySeeder run automatically
+php artisan hierarchy:access-snapshot --out=storage/app/access-snapshots/after-hierarchy.json   # baseline for verification
+php artisan queue:restart
+```
+
+To verify, compare against a snapshot taken on a copy of the pre-rollout database (or, for later permission / org changes, against `after-hierarchy.json`): `php artisan hierarchy:access-snapshot --compare=<previous>.json` prints every per-user access difference.
+
+Re-apply the seeder manually if ever needed: `php artisan db:seed --class=OrganizationHierarchySeeder`.
+
+`php artisan hierarchy:access-snapshot [--out=path] [--compare=previous.json]` is a permanent command: per user it records roles, effective permissions, capability flags, visible loan / quotation / customer / DVR / task ids, per-loan checks (`canViewLoan`, `canWaiveLegalVerification`, `canEditLoanDocketDate`) and editable quotations (default output `storage/app/access-snapshots/{timestamp}.json`); `--compare` prints the differences. On the live-import DB the only diffs were the new permission slugs and Bank Services Executives losing `transfer_loan_stages`.
+
+After the rollout, set up zones/regions in Loan Settings → Organization, put branches into zones (Branches tab), and give Zonal Heads their zones / Regional Heads their regions on the user form.

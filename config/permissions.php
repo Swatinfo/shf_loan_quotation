@@ -25,6 +25,9 @@ return [
             ['slug' => 'hold_quotation', 'name' => 'Hold Quotation', 'description' => 'Put a quotation on hold with a reason and follow-up date'],
             ['slug' => 'cancel_quotation', 'name' => 'Cancel Quotation', 'description' => 'Cancel a quotation with a reason (terminal state)'],
             ['slug' => 'resume_quotation', 'name' => 'Resume Quotation', 'description' => 'Resume an on-hold quotation back to active'],
+            ['slug' => 'assign_quotation_creator', 'name' => 'Assign Quotation Creator', 'description' => 'Create a quotation on behalf of another user (choose the creator)'],
+            ['slug' => 'view_team_quotations', 'name' => 'View Team Quotations', 'description' => 'View quotations of every branch in the user hierarchy scope (Branch Head: own branches, Zonal Head: zone, Regional Head: region)'],
+            ['slug' => 'view_all_branches', 'name' => 'View All Branches', 'description' => 'Pick any branch / city when creating quotations and loans (otherwise only the user own branches)'],
         ],
         'Users' => [
             ['slug' => 'view_users', 'name' => 'View Users', 'description' => 'View the users list'],
@@ -53,9 +56,32 @@ return [
             ['slug' => 'edit_docket_date', 'name' => 'Edit Docket Date', 'description' => 'Override a loan\'s expected docket date after sanction (with a reason)'],
             ['slug' => 'add_remarks', 'name' => 'Add Remarks', 'description' => 'Add remarks to loan stages'],
             ['slug' => 'manage_workflow_config', 'name' => 'Manage Workflow Config', 'description' => 'Configure banks, products, branches, stage workflows'],
+            ['slug' => 'transfer_loan_stages', 'name' => 'Transfer Loan Stages', 'description' => 'Transfer stage assignment to another user'],
+            ['slug' => 'reject_loan', 'name' => 'Reject Loan', 'description' => 'Reject a loan application'],
+            ['slug' => 'change_loan_status', 'name' => 'Change Loan Status', 'description' => 'Put loan on hold or cancel'],
+            ['slug' => 'view_loan_timeline', 'name' => 'View Loan Timeline', 'description' => 'View loan stage timeline history'],
+            ['slug' => 'manage_disbursement', 'name' => 'Manage Disbursement', 'description' => 'Process loan disbursement'],
+            ['slug' => 'manage_valuation', 'name' => 'Manage Valuation', 'description' => 'Fill and edit valuation details'],
+            ['slug' => 'raise_query', 'name' => 'Raise Query', 'description' => 'Raise queries on loan stages'],
+            ['slug' => 'resolve_query', 'name' => 'Resolve Query', 'description' => 'Resolve raised queries'],
+            ['slug' => 'change_payout_user', 'name' => 'Change Payout User', 'description' => 'Change the loan payout user (beneficiary of the disbursement payout)'],
+            ['slug' => 'finalize_payout', 'name' => 'Finalize Payout', 'description' => 'Finalize the disbursement payout for a loan (marks tranches paid)'],
+            ['slug' => 'view_team_loans', 'name' => 'View Team Loans', 'description' => 'View loans of every branch in the user hierarchy scope (Branch Head: own branches, Zonal Head: zone, Regional Head: region; BDH / MD: all)'],
+            ['slug' => 'change_loan_dme', 'name' => 'Change Loan DME', 'description' => 'Change the DME of a loan after the application number is recorded'],
+            ['slug' => 'cancel_reactivate_loan', 'name' => 'Cancel / Reactivate Loan', 'description' => 'Cancel a loan, or reactivate a rejected loan'],
+            ['slug' => 'decide_escalated_stage', 'name' => 'Decide Escalated Stage', 'description' => 'Approve / reject / escalate a Sanction Decision or Technical Valuation that has been escalated up the hierarchy'],
+            ['slug' => 'override_sanction_stage', 'name' => 'Override Sanction Stage', 'description' => 'Edit the Sanction stage of an active loan even when not its assignee'],
+            ['slug' => 'resolve_any_query', 'name' => 'Resolve Any Query', 'description' => 'Resolve any stage query, not only queries the user raised or received'],
+            ['slug' => 'act_on_any_stage', 'name' => 'Act On Any Stage', 'description' => 'Act on any loan stage (incl. OTC) without being its assignee'],
+        ],
+        'Customers' => [
+            ['slug' => 'view_customers', 'name' => 'View Customers', 'description' => 'View customer list and details'],
+            ['slug' => 'manage_customers', 'name' => 'Manage Customers', 'description' => 'Create and edit customer records'],
+            ['slug' => 'view_team_customers', 'name' => 'View Team Customers', 'description' => 'View customers with loans in the user hierarchy scope'],
         ],
         'Tasks' => [
             ['slug' => 'view_all_tasks', 'name' => 'View All Tasks', 'description' => 'View all general tasks across users (read-only)'],
+            ['slug' => 'view_team_tasks', 'name' => 'View Team Tasks', 'description' => 'View general tasks of users in the user hierarchy scope'],
         ],
         'DVR' => [
             ['slug' => 'view_dvr', 'name' => 'View DVR', 'description' => 'View daily visit reports'],
@@ -63,6 +89,7 @@ return [
             ['slug' => 'edit_dvr', 'name' => 'Edit DVR', 'description' => 'Edit daily visit reports'],
             ['slug' => 'delete_dvr', 'name' => 'Delete DVR', 'description' => 'Delete daily visit reports'],
             ['slug' => 'view_all_dvr', 'name' => 'View All DVR', 'description' => 'View all daily visit reports across users'],
+            ['slug' => 'view_team_dvr', 'name' => 'View Team DVR', 'description' => 'View daily visit reports of users in the user hierarchy scope'],
         ],
         'System' => [
             ['slug' => 'change_own_password', 'name' => 'Change Own Password', 'description' => 'Change own password'],
@@ -71,10 +98,14 @@ return [
             ['slug' => 'view_activity_log', 'name' => 'View Activity Log', 'description' => 'View system activity log'],
             ['slug' => 'view_reports', 'name' => 'View Reports', 'description' => 'View the Loan Pipeline and Loan Report pages (scoped by role)'],
             ['slug' => 'import_disbursement_data', 'name' => 'Import Disbursement Data', 'description' => 'Export/import the disbursement + OTC correction sheet (super_admin only — granted to no role by default)'],
+            ['slug' => 'view_dashboard', 'name' => 'View Dashboard', 'description' => 'Access the dashboard'],
+            ['slug' => 'manage_notifications', 'name' => 'Manage Notifications', 'description' => 'View and manage notifications'],
+            ['slug' => 'view_management_report', 'name' => 'View Management Report', 'description' => 'View the Management Summary report'],
+            ['slug' => 'view_all_reports', 'name' => 'View All Reports', 'description' => 'Reports cover every branch (otherwise limited to the users hierarchy scope)'],
         ],
     ],
 
-    // Role-permission mappings are managed in the role_permission pivot table
-    // (seeded via 2026_04_09_211216_create_unified_roles_system migration)
-    // and editable at runtime via Permissions and Loan Settings pages.
+    // Role-permission defaults are applied by Database\Seeders\OrganizationHierarchySeeder
+    // (only when a role or permission is first created) and are editable at runtime via
+    // the Permissions and Loan Settings pages.
 ];

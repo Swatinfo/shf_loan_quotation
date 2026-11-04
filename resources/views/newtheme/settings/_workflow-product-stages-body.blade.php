@@ -4,7 +4,7 @@
                 $locStates = \App\Models\Location::with('children')->states()->active()->orderBy('name')->get();
                 $bankLocIds = $product->bank->locations->pluck('id')->toArray();
                 $locationConfigRoles = ['bank_employee', 'office_employee'];
-                $roleLabels = ['task_owner' => 'Task Owner', 'bank_employee' => 'Bank Employee', 'office_employee' => 'Office Employee'];
+                $roleLabels = ['task_owner' => 'Task Owner', 'bank_employee' => 'Bank Employee', 'office_employee' => 'Bank Services Executive'];
                 $roleBadgeClass = ['task_owner' => 'shf-badge-blue', 'bank_employee' => 'shf-badge-orange', 'office_employee' => 'shf-badge-purple'];
             @endphp
 
@@ -65,21 +65,21 @@
                                             @php
                                                 $psPhases = match($stage->stage_key) {
                                                     'inquiry' => [
-                                                        ['role' => 'Loan Advisor / Branch Manager', 'action' => 'Creates loan with customer details'],
+                                                        ['role' => 'Mortgage Advisor / Branch Head', 'action' => 'Creates loan with customer details'],
                                                         ['note' => 'Auto-completed when converting from quotation'],
                                                     ],
                                                     'document_selection' => [
-                                                        ['role' => 'Loan Advisor / Branch Manager', 'action' => 'Selects required documents for the loan type'],
+                                                        ['role' => 'Mortgage Advisor / Branch Head', 'action' => 'Selects required documents for the loan type'],
                                                         ['note' => 'Auto-completed when converting from quotation'],
                                                     ],
                                                     'document_collection' => [
-                                                        ['role' => 'Loan Advisor', 'action' => 'Collects and verifies all required documents from customer'],
-                                                        ['role' => 'Loan Advisor', 'action' => 'Uploads document files'],
+                                                        ['role' => 'Mortgage Advisor', 'action' => 'Collects and verifies all required documents from customer'],
+                                                        ['role' => 'Mortgage Advisor', 'action' => 'Uploads document files'],
                                                         ['note' => 'Cannot complete until all required documents are collected'],
                                                     ],
                                                     'app_number' => [
-                                                        ['role' => 'Loan Advisor', 'action' => 'Enters bank application number'],
-                                                        ['role' => 'Loan Advisor', 'action' => 'Selects docket timeline (S+1 / S+2 / S+3 / Custom)'],
+                                                        ['role' => 'Mortgage Advisor', 'action' => 'Enters bank application number'],
+                                                        ['role' => 'Mortgage Advisor', 'action' => 'Selects docket timeline (S+1 / S+2 / S+3 / Custom)'],
                                                         ['note' => 'Must complete before other parallel stages start'],
                                                     ],
                                                     'bsm_osv' => [
@@ -93,16 +93,16 @@
                                                         ['note' => 'Bank employee configured here is used for phase 2 transfer'],
                                                     ],
                                                     'technical_valuation' => [
-                                                        ['phase' => '1', 'role' => 'Task Owner', 'action' => 'Clicks "Send for Technical Valuation" → transfers to Office Employee'],
-                                                        ['phase' => '2', 'role' => 'Office Employee', 'action' => 'Fills valuation form (land area, rate, construction, lat/lng) → Complete'],
+                                                        ['phase' => '1', 'role' => 'Task Owner', 'action' => 'Clicks "Send for Technical Valuation" → transfers to Bank Services Executive'],
+                                                        ['phase' => '2', 'role' => 'Bank Services Executive', 'action' => 'Fills valuation form (land area, rate, construction, lat/lng) → Complete'],
                                                         ['note' => 'OE configured here is used for phase 2 transfer. Stage auto-completes when form is saved.'],
                                                     ],
                                                     'property_valuation' => [
-                                                        ['role' => 'Office Employee', 'action' => 'Fills property valuation form (same as Technical Valuation)'],
+                                                        ['role' => 'Bank Services Executive', 'action' => 'Fills property valuation form (same as Technical Valuation)'],
                                                         ['note' => 'User configured here is used for auto-assignment. Dedicated property valuation for LAP products.'],
                                                     ],
                                                     'sanction_decision' => [
-                                                        ['role' => 'Office Employee', 'action' => 'Approve / Escalate to Branch Manager or BDH / Reject'],
+                                                        ['role' => 'Bank Services Executive', 'action' => 'Approve / Escalate to Branch Head or BDH / Reject'],
                                                         ['note' => 'User configured here is used for auto-assignment'],
                                                     ],
                                                     'rate_pf' => [
@@ -118,8 +118,8 @@
                                                         ['note' => 'Docket date auto-calculated from sanction date + offset'],
                                                     ],
                                                     'docket' => [
-                                                        ['phase' => '1', 'role' => 'Task Owner', 'action' => 'Enters login date (past only) → Send to Office Employee'],
-                                                        ['phase' => '2', 'role' => 'Office Employee', 'action' => 'Reviews → clicks "Generate KFS" → Docket completes, KFS assigned to Task Owner'],
+                                                        ['phase' => '1', 'role' => 'Task Owner', 'action' => 'Enters login date (past only) → Send to Bank Services Executive'],
+                                                        ['phase' => '2', 'role' => 'Bank Services Executive', 'action' => 'Reviews → clicks "Generate KFS" → Docket completes, KFS assigned to Task Owner'],
                                                         ['note' => 'Shows expected docket date with days remaining/overdue. No future dates allowed.'],
                                                     ],
                                                     'kfs' => [
@@ -130,50 +130,50 @@
                                                         ['phase' => '1', 'role' => 'Task Owner', 'action' => 'Sends for E-Sign & eNACH → Bank Employee'],
                                                         ['phase' => '2', 'role' => 'Bank Employee', 'action' => 'Generates E-Sign & eNACH docs → Returns to Task Owner'],
                                                         ['phase' => '3', 'role' => 'Task Owner', 'action' => 'Completes signing with customer → Returns to Bank'],
-                                                        ['phase' => '4', 'role' => 'Bank Employee', 'action' => 'Confirms → Complete. Disbursement assigned to Office Employee'],
+                                                        ['phase' => '4', 'role' => 'Bank Employee', 'action' => 'Confirms → Complete. Disbursement assigned to Bank Services Executive'],
                                                         ['note' => 'Auto-assigned to task owner from KFS completion. Disbursement uses product stage OE config.'],
                                                     ],
                                                     'disbursement' => [
-                                                        ['role' => 'Office Employee', 'action' => 'Processes disbursement — chooses Fund Transfer or Cheque'],
+                                                        ['role' => 'Bank Services Executive', 'action' => 'Processes disbursement — chooses Fund Transfer or Cheque'],
                                                         ['note' => 'OE configured here is used for auto-assignment'],
                                                         ['note' => 'Fund Transfer → loan completes immediately (OTC skipped)'],
                                                         ['note' => 'Cheque → enters cheque details → advances to OTC Clearance'],
                                                     ],
                                                     'otc_clearance' => [
-                                                        ['role' => 'Task Owner', 'action' => 'Enters cheque handover date, or assigns to Office Employee'],
-                                                        ['role' => 'Office Employee', 'action' => 'Enters handover date if assigned'],
+                                                        ['role' => 'Task Owner', 'action' => 'Enters cheque handover date, or assigns to Bank Services Executive'],
+                                                        ['role' => 'Bank Services Executive', 'action' => 'Enters handover date if assigned'],
                                                         ['note' => 'When completed, loan is marked as Completed'],
                                                     ],
                                                     default => null,
                                                 };
                                                 $psTransfer = match($stage->stage_key) {
-                                                    'inquiry', 'document_selection', 'document_collection', 'app_number' => 'Transfer to: Loan Advisor, Branch Manager',
+                                                    'inquiry', 'document_selection', 'document_collection', 'app_number' => 'Transfer to: Mortgage Advisor, Branch Head',
                                                     'bsm_osv' => 'Transfer to: Bank Employee (same bank)',
                                                     'legal_verification' => 'Auto-transfers: Task Owner ↔ Bank Employee',
-                                                    'technical_valuation' => 'Auto-transfers: Task Owner → Office Employee',
-                                                    'property_valuation' => 'Transfer to: Office Employee, Branch Manager',
+                                                    'technical_valuation' => 'Auto-transfers: Task Owner → Bank Services Executive',
+                                                    'property_valuation' => 'Transfer to: Bank Services Executive, Branch Head',
                                                     'rate_pf' => 'Auto-transfers: Task Owner → Bank Employee → Task Owner',
                                                     'sanction' => 'Auto-transfers: Task Owner → Bank Employee → Task Owner',
-                                                    'docket' => 'Auto-transfers: Task Owner → Office Employee',
+                                                    'docket' => 'Auto-transfers: Task Owner → Bank Services Executive',
                                                     'kfs' => 'Assigned to Task Owner from docket completion',
-                                                    'sanction_decision' => 'Escalation: Office Employee → Branch Manager → BDH',
+                                                    'sanction_decision' => 'Escalation: Bank Services Executive → Branch Head → BDH',
                                                     'esign' => 'Auto-transfers: Task Owner → Bank Employee → Task Owner → Bank Employee',
-                                                    'disbursement' => 'Assigned to Office Employee (product stage config)',
-                                                    'otc_clearance' => 'Transfer to: Office Employee, Loan Advisor, Branch Manager',
+                                                    'disbursement' => 'Assigned to Bank Services Executive (product stage config)',
+                                                    'otc_clearance' => 'Transfer to: Bank Services Executive, Mortgage Advisor, Branch Head',
                                                     default => null,
                                                 };
                                                 $psRoleCss = function($role) {
                                                     if (str_contains($role, 'Bank Employee')) return 'shf-role-bank-employee';
-                                                    if (str_contains($role, 'Office Employee')) return 'shf-role-office-employee';
-                                                    if (str_contains($role, 'Branch Manager')) return 'shf-role-branch-manager';
-                                                    if (str_contains($role, 'Loan Advisor')) return 'shf-role-loan-advisor';
+                                                    if (str_contains($role, 'Bank Services Executive')) return 'shf-role-office-employee';
+                                                    if (str_contains($role, 'Branch Head')) return 'shf-role-branch-manager';
+                                                    if (str_contains($role, 'Mortgage Advisor')) return 'shf-role-loan-advisor';
                                                     return 'shf-role-task-owner';
                                                 };
                                                 $psRoleBg = function($role) {
                                                     if (str_contains($role, 'Bank Employee')) return 'shf-role-bg-bank-employee';
-                                                    if (str_contains($role, 'Office Employee')) return 'shf-role-bg-office-employee';
-                                                    if (str_contains($role, 'Branch Manager')) return 'shf-role-bg-branch-manager';
-                                                    if (str_contains($role, 'Loan Advisor')) return 'shf-role-bg-loan-advisor';
+                                                    if (str_contains($role, 'Bank Services Executive')) return 'shf-role-bg-office-employee';
+                                                    if (str_contains($role, 'Branch Head')) return 'shf-role-bg-branch-manager';
+                                                    if (str_contains($role, 'Mortgage Advisor')) return 'shf-role-bg-loan-advisor';
                                                     return 'shf-role-bg-task-owner';
                                                 };
                                             @endphp

@@ -16,9 +16,9 @@
         var userId = CFG.userId; // null on create, int on edit
 
         var SINGLE_CITY_ROLES = ['bank_employee', 'office_employee'];
-        var MULTI_LOC_ROLES = ['branch_manager', 'bdh', 'loan_advisor'];
+        var MULTI_LOC_ROLES = ['branch_manager', 'zonal_head', 'regional_head', 'bdh', 'loan_advisor', 'client_service_executive'];
         var BANK_ROLES = ['bank_employee', 'office_employee'];
-        var BRANCH_REQUIRED_ROLES = ['branch_manager', 'bdh', 'loan_advisor', 'office_employee'];
+        var BRANCH_REQUIRED_ROLES = ['branch_manager', 'zonal_head', 'regional_head', 'bdh', 'loan_advisor', 'office_employee', 'client_service_executive'];
         var PSU_ROLES = ['bank_employee', 'office_employee'];
 
         var $form = $('#userForm');
@@ -62,6 +62,7 @@
             $('#ufMultiBankField input').prop('disabled', role !== 'office_employee');
             $('#ufMultiBranchField').toggle(inList(BRANCH_REQUIRED_ROLES, role));
             $('#ufReplacePSU').toggle(inList(PSU_ROLES, role));
+            $('#ufRegionField').toggle(role === 'regional_head');
 
             var requireBranch = inList(BRANCH_REQUIRED_ROLES, role);
             $('#ufDefaultBranch').prop('required', requireBranch);

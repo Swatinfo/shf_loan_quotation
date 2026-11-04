@@ -33,7 +33,7 @@
             ->get();
     }
     $docProgress = app(\App\Services\LoanDocumentService::class)->getProgress($loan);
-    $isAdmin = auth()->user()->hasAnyRole(['super_admin', 'admin', 'branch_manager', 'bdh']);
+    $isAdmin = auth()->user()->canCancelOrReactivateLoan();
     // Customer details are shown from the per-loan KYC snapshot when present,
     // falling back to the loan's inline fields (e.g. for not-yet-backfilled loans).
     $kyc = $loan->customerKycDetails;
@@ -134,7 +134,7 @@
         <div class="card ls-banner">
             <div class="card-bd ls-banner-body">
                 <div class="ls-banner-left">
-                    <span class="ls-banner-label">Loan Advisor</span>
+                    <span class="ls-banner-label">Mortgage Advisor</span>
                     @if ($loan->current_owner)
                         <strong class="ls-banner-value">{{ $loan->current_owner->name }}</strong>
                         <span class="badge dark">{{ $loan->current_owner->workflow_role_label }}</span>

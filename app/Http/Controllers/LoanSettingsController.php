@@ -11,9 +11,11 @@ use App\Models\PayoutRateVersion;
 use App\Models\Permission;
 use App\Models\Product;
 use App\Models\ProductStage;
+use App\Models\Region;
 use App\Models\Role;
 use App\Models\Stage;
 use App\Models\User;
+use App\Models\Zone;
 use App\Services\ConfigService;
 use App\Services\LoanStageService;
 use App\Services\PermissionService;
@@ -25,7 +27,9 @@ class LoanSettingsController extends Controller
     public function index()
     {
         $banks = Bank::with(['products.productStages.branchUsers', 'products.locations', 'products.payoutSlabs', 'products.payoutVersions.payoutSlabs', 'employees', 'locations.parent'])->orderBy('name')->get();
-        $branches = Branch::with('location.parent')->orderBy('name')->get();
+        $branches = Branch::with(['location.parent', 'zone.region'])->orderBy('name')->get();
+        $regions = Region::with(['zones', 'users.roles'])->orderBy('name')->get();
+        $zones = Zone::with(['region', 'branches', 'users.roles'])->orderBy('name')->get();
         $stages = Stage::orderBy('sequence_order')->get(); // All stages for Stage Master tab
         $enabledStages = Stage::where('is_enabled', true)->orderBy('sequence_order')->get(); // For product config
         $activeBranches = Branch::active()->orderBy('name')->get();
@@ -54,7 +58,7 @@ class LoanSettingsController extends Controller
 
         $template = 'newtheme.loan-settings.index';
 
-        return view($template, compact('banks', 'branches', 'stages', 'enabledStages', 'activeBranches', 'allActiveUsers', 'loanPermissions', 'rolePermissions', 'workflowRoles', 'bankStageConfigs', 'payoutConfig', 'payoutRateHistory'));
+        return view($template, compact('banks', 'branches', 'regions', 'zones', 'stages', 'enabledStages', 'activeBranches', 'allActiveUsers', 'loanPermissions', 'rolePermissions', 'workflowRoles', 'bankStageConfigs', 'payoutConfig', 'payoutRateHistory'));
     }
 
     /**

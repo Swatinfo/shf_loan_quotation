@@ -77,7 +77,7 @@ Controller: `LoanSettingsController` + delegation to `WorkflowConfigController`.
 
 Permission to view: `view_loans`. Most write actions: `manage_workflow_config`.
 
-Tabs (query param `?tab=`):
+Tabs (query param `?tab=`): 01 Locations (`locations`), 02 Banks (`banks`), 03 Branches (`branches`), 04 Organization (`organization`, 2026-11-04), 05 Stage Master (`master-stages`), 06 Products & Stages (`products`), 07 Role Permissions (`role-permissions`), 08 Payout Config (`payout-config`).
 
 ### Locations
 
@@ -85,7 +85,18 @@ Tabs (query param `?tab=`):
 
 ### Branches
 
-`WorkflowConfigController::storeBranch` — name, code (unique), manager_id required, location_id (city) optional. `destroyBranch` blocks if users or active loans reference it.
+`WorkflowConfigController::storeBranch` — name, code (unique), manager_id required, location_id (city) optional, `zone_id` optional (`nullable|exists:zones,id`; Zone select on the form). Each branch row shows a zone badge. `destroyBranch` blocks if users or active loans reference it.
+
+### Organization (2026-11-04)
+
+Region → Zone → Branch hierarchy that drives Zonal / Regional Head scope (see `roles.md`). Add / edit / delete regions and zones (`manage_workflow_config`):
+
+- `POST /loan-settings/regions` (`loan-settings.regions.store`) → `WorkflowConfigController::storeRegion` — `id` (edit), `name` (required, unique), `code` (≤20, unique, nullable), `is_active`. Logs `save_region`.
+- `DELETE /loan-settings/regions/{region}` (`loan-settings.regions.destroy`) → `destroyRegion` — 422 if the region still has zones. Logs `delete_region`.
+- `POST /loan-settings/zones` (`loan-settings.zones.store`) → `storeZone` — `id`, `name` (required, unique), `code`, `region_id` (required), `is_active`. Logs `save_zone`.
+- `DELETE /loan-settings/zones/{zone}` (`loan-settings.zones.destroy`) → `destroyZone` — 422 if the zone still has branches. Logs `delete_zone`.
+
+Branches are put into a zone from the Branches tab; users get zone / region membership on the user form (`users.md`). The first migration run seeds Region "Gujarat" (GJ) → Zone "Saurashtra" (SAU) with every branch and every non-admin user attached.
 
 ### Banks / Products
 

@@ -1,7 +1,7 @@
 {
     "mcpServers": {
         "laravel-boost": {
-            "command": "php",
+            "command": "D:/FlyEnv-Data/app/php-8.4.27/php.exe",
             "args": [
                 "artisan",
                 "boost:mcp"

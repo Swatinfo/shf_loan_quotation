@@ -169,6 +169,10 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/loan-settings/products/{product}/locations', [WorkflowConfigController::class, 'saveProductLocations'])->name('loan-settings.product-locations.save');
         Route::post('/loan-settings/branches', [WorkflowConfigController::class, 'storeBranch'])->name('loan-settings.branches.store');
         Route::delete('/loan-settings/branches/{branch}', [WorkflowConfigController::class, 'destroyBranch'])->name('loan-settings.branches.destroy');
+        Route::post('/loan-settings/regions', [WorkflowConfigController::class, 'storeRegion'])->name('loan-settings.regions.store');
+        Route::delete('/loan-settings/regions/{region}', [WorkflowConfigController::class, 'destroyRegion'])->name('loan-settings.regions.destroy');
+        Route::post('/loan-settings/zones', [WorkflowConfigController::class, 'storeZone'])->name('loan-settings.zones.store');
+        Route::delete('/loan-settings/zones/{zone}', [WorkflowConfigController::class, 'destroyZone'])->name('loan-settings.zones.destroy');
         Route::delete('/loan-settings/products/{product}', [WorkflowConfigController::class, 'destroyProduct'])->name('loan-settings.products.destroy');
         Route::post('/loan-settings/master-stages', [LoanSettingsController::class, 'saveMasterStages'])->name('loan-settings.master-stages.save');
         Route::post('/loan-settings/locations', [LoanSettingsController::class, 'storeLocation'])->name('loan-settings.locations.store');

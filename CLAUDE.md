@@ -37,7 +37,8 @@ php artisan migrate                         # Run migrations
 - **CSS prefix**: `shf-` for all custom classes in `public/newtheme/css/shf.css`
 - **Customer types**: proprietor, partnership_llp, pvt_ltd, salaried
 - **Inline validation**: Controllers use inline validation (not Form Requests)
-- **7 unified roles**: super_admin, admin, branch_manager, bdh, loan_advisor, bank_employee, office_employee
+- **12 roles**: super_admin, admin, managing_director, bdh, regional_head, zonal_head, branch_manager (Branch Head), loan_advisor (Mortgage Advisor), office_employee (Bank Services Executive), client_service_executive, bank_employee, connector. Hierarchy (`roles.hierarchy_level`) MD (7) → BDH (6) → RH (5) → ZH (4) → BH (3) → MA / BSE / CSE (1); organisation Region → Zone → Branch. **Access = permissions + `User::teamBranchIds()` scope** (trait `HasHierarchyAccess`; super_admin is the only bypass) — never hard-code roles for access; `Role::BRANCH_SUPERVISOR_SLUGS` is for workflow-role semantics only (see `.docs/roles.md`, `.docs/permissions.md`)
+- **85 permissions** in 8 groups (`config/permissions.php` is the complete catalog; `OrganizationHierarchySeeder` syncs it)
 
 ## Loan Workflow Stages (12 stages)
 
@@ -51,8 +52,8 @@ Multi-phase stages involve role handoffs: loan_advisor ↔ bank_employee ↔ off
 
 ## General Tasks & DVR
 
-- **General Tasks**: Personal/delegated tasks. Any user creates, assigns, comments. BDH sees branch users' tasks. Admin view-all (read-only). Optional loan link.
-- **DVR**: Daily Visit Reports for field tracking. Contact types, purposes, follow-up tracking, visit chains. BDH/BM see branch DVRs.
+- **General Tasks**: Personal/delegated tasks. Any user creates, assigns, comments. `view_team_tasks` holders (ZH / RH / BDH / CSE) see team users' tasks. Admin view-all (read-only). Optional loan link.
+- **DVR**: Daily Visit Reports for field tracking. Contact types, purposes, follow-up tracking, visit chains. `view_team_dvr` holders (BH / ZH / RH / BDH / CSE) see team DVRs.
 
 ## Mandatory Pre-Read Gate
 

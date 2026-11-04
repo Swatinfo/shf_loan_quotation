@@ -215,7 +215,7 @@ Requires both `manage_loan_stages` + `transfer_loan_stages`.
 2. Mark current stage assignment `status = rejected`
 3. Log activity
 
-Restricted to super_admin / admin / branch_manager / bdh in the controller. Elsewhere, the `sanction_decision` stage has its own rejection path (`sanctionDecisionAction` action=`reject`), which also rejects **all pending/in_progress stages** at once.
+Gated in `LoanStageController::reject` by the `reject_loan` permission (`User::canRejectLoan()`; default Branch Head and above + admin + CSE). Elsewhere, the `sanction_decision` stage has its own rejection path (`decisionAction` action=`reject`, needs `decide_escalated_stage` at an escalated level), which also rejects **all pending/in_progress stages** at once.
 
 ## Queries (blocking)
 
@@ -249,19 +249,26 @@ Defined in `LoanStageController`. Each is an idempotent HTTP POST that advances 
 | `docket-action`              | send_to_office                                                       | 3 phases                                                   |
 | `rate-pf-action`             | send_to_bank, return_to_owner, complete                              | 3 phases                                                   |
 | `esign-action`               | send_for_esign, esign_generated, esign_customer_done, esign_complete | 4 phases (Phase 4 = completion)                            |
-| `sanction-decision-action`   | approve, escalate_to_bm, escalate_to_bdh, reject                     | decision gate (delegates to `decisionAction`)              |
-| `technical-valuation-decision` | escalate_to_bm, escalate_to_bdh, reject (NO approve)               | escalation ladder on top of the 2-phase valuation          |
+| `sanction-decision-action`   | approve, escalate (legacy aliases escalate_to_bm, escalate_to_bdh), reject | decision gate (delegates to `decisionAction`)        |
+| `technical-valuation-decision` | escalate (legacy aliases escalate_to_bm, escalate_to_bdh), reject (NO approve) | escalation ladder on top of the 2-phase valuation |
 
-### Escalation ladder (`decisionAction`, shared by sanction_decision + technical_valuation)
+### Escalation ladder (`decisionAction` + `StageEscalationService`, shared by sanction_decision + technical_valuation)
 
-`LoanStageController::decisionAction($req, $loan, $stageKey)` drives a base→BM→BDH ladder. **Level** is derived from the stage's `escalation_history` (last `to_role`): none → `base`, `branch_manager` → `bm`, `bdh` → `bdh` — independent of the dynamic base role assigned via product-stage config. Guards (super_admin/admin bypass all):
+> **2026-11-04:** the ladder is hierarchy driven: **base → Branch Head → Zonal Head → Regional Head → BDH → Managing Director → admin** (`Role::ESCALATION_CHAIN`: `branch_manager`→`bm`, `zonal_head`→`zh`, `regional_head`→`rh`, `bdh`→`bdh`, `managing_director`→`md`, `admin`→`admin`). Client Service Executives and other staff roles are never targets.
 
-- `escalate_to_bm` — only at `base` level (remarks required); records history + `transferStage` to a branch-matched `branch_manager`.
-- `escalate_to_bdh` — only at `bm` level **and** actor is `branch_manager` → transfers to `bdh`. Enforces "only BM → BDH".
-- `approve` — **sanction_decision only** (sets `is_sanctioned` + completes). technical_valuation has **no approve**: filling/saving the valuation form (`LoanValuationController::store`) auto-completes it, and the escalated-to BM/BDH gets that same form.
-- `reject` — only at `bm`/`bdh` level by BM/BDH (reason ≥10) → rejects the loan + all pending stages.
+`LoanStageController::decisionAction($req, $loan, $stageKey)` uses `App\Services\StageEscalationService`:
 
-UI: buttons render only for the current sub-task holder (`$isSubAssignee`), gated by level; admin sees all. Generic blade classes `.shf-decision-action` (`data-stage`) + `.shf-decision-remarks`. Locked by `tests/Feature/StageEscalationTest.php`.
+- **Current level** — `currentLevel($assignment)`: last `to_role` (role slug) in the stage's `escalation_history`, mapped through `ESCALATION_CHAIN`; none → `base`. Independent of the dynamic base role assigned via product-stage config. History written before the ladder (`branch_manager`, `bdh`) keeps working.
+- **Next target** — `nextTarget($loan, $assignment, $excludeUserId)`: the first role above the current one that has an active user covering the loan's branch (`candidates()`): Branch Head = attached via `user_branches`; Zonal Head = zone of the branch (or `user_branches`); Regional Head = region of the branch's zone (or `user_branches`) — all via `User::coveringBranch()`; BDH / MD / admin = any active user. The acting user is excluded; empty levels are skipped; admin is the final fallback. Returns `{role, level, label, user_id}`.
+- `isTerminal()` — already at `admin`.
+
+Actions (`act_on_any_stage` holders — admin/MD by default — bypass the level guards):
+
+- `escalate` (legacy `escalate_to_bm` / `escalate_to_bdh` accepted as aliases meaning "next level") — remarks required; blocked by an open query. At `base` anyone working the stage may escalate; once escalated, escalating further needs `decide_escalated_stage`. 422 if already at admin or nobody is available at any higher level. Records history (`to_role` = target role slug) + `transferStage` to the target user; an optional manual `transfer_to` must be a `candidates()` user of the target role (else 422).
+- `approve` — **sanction_decision only** (sets `is_sanctioned` + completes). technical_valuation has **no approve**: filling/saving the valuation form (`LoanValuationController::store`) auto-completes it, and the escalated-to holder gets that same form.
+- `reject` — reason ≥10 chars; only at an escalated level by a `decide_escalated_stage` holder (or `act_on_any_stage`) → rejects the loan + all pending stages.
+
+UI: buttons render only for the current sub-task holder (`$isSubAssignee`), gated by level; the escalate button reads "Escalate to {next label}" (from `nextTarget()['label']`); `act_on_any_stage` holders see all. Generic blade classes `.shf-decision-action` (`data-stage`) + `.shf-decision-remarks`. Stage eligibility: `OrganizationHierarchySeeder` adds zonal_head, regional_head, bdh, managing_director to sanction_decision + technical_valuation. Locked by `tests/Feature/StageEscalationTest.php`.
 
 Validation, notes updates, and transfer target calculations are specific to each. Read the controller for specifics; the pattern is the same throughout.
 

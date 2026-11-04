@@ -7,10 +7,13 @@ use App\Models\Bank;
 use App\Models\Branch;
 use App\Models\LoanDetail;
 use App\Models\ProductStage;
+use App\Models\Role;
+use App\Models\Stage;
 use App\Models\StageQuery;
 use App\Models\User;
 use App\Services\LoanDocumentService;
 use App\Services\LoanStageService;
+use App\Services\StageEscalationService;
 use App\Services\StageQueryService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -22,6 +25,7 @@ class LoanStageController extends Controller
     public function __construct(
         private LoanStageService $stageService,
         private StageQueryService $queryService,
+        private StageEscalationService $escalation,
     ) {}
 
     public function index(LoanDetail $loan)
@@ -57,7 +61,7 @@ class LoanStageController extends Controller
             ->where('stage_key', 'sanction')
             ->where('status', 'completed')
             ->exists();
-        $canEditDocketDate = auth()->user()->canEditDocketDate();
+        $canEditDocketDate = auth()->user()->canEditLoanDocketDate($loan);
 
         $template = 'newtheme.loans.stages';
 
@@ -284,8 +288,8 @@ class LoanStageController extends Controller
 
     public function reject(Request $request, LoanDetail $loan, string $stageKey): JsonResponse
     {
-        if (! auth()->user()->hasAnyRole(['super_admin', 'admin', 'branch_manager', 'bdh'])) {
-            return response()->json(['error' => 'Only Branch Manager, BDH, or Admin can reject loans'], 403);
+        if (! auth()->user()->canRejectLoan()) {
+            return response()->json(['error' => 'You do not have permission to reject loans.'], 403);
         }
 
         $validated = $request->validate([
@@ -327,11 +331,11 @@ class LoanStageController extends Controller
         }
 
         // Resolvable by the raiser, the current assignee of the query's stage,
-        // or admin/super_admin — regardless of pending/responded status.
+        // or a resolve_any_query holder — regardless of pending/responded status.
         $user = auth()->user();
         $canResolve = $query->raised_by === $user->id
             || ($query->stageAssignment && $query->stageAssignment->assigned_to === $user->id)
-            || $user->hasAnyRole(['super_admin', 'admin']);
+            || $user->canResolveAnyQuery();
 
         if (! $canResolve) {
             return response()->json(['error' => 'Only the query raiser, the current stage assignee, or an admin can resolve this query.'], 403);
@@ -967,40 +971,15 @@ class LoanStageController extends Controller
      */
     /**
      * Authority gate for the legal-verification "complete without sending to
-     * bank" action. Allowed for: super_admin, the loan creator, the loan's
-     * assigned advisor, or any branch_manager / bdh attached to the loan's
-     * branch. Bank employees are explicitly NOT allowed here — they would
-     * never see Phase 1 anyway, but the server-side check is the source of
-     * truth.
+     * bank" action — see User::canWaiveLegalVerification() (loan owner /
+     * advisor, or a waive_legal_verification holder; team-scoped holders are
+     * bound to their team branches).
      */
     private function canSkipLegalBank(LoanDetail $loan): bool
     {
         $user = auth()->user();
-        if (! $user) {
-            return false;
-        }
-        // super_admin / admin: global authority.
-        if ($user->hasRole('super_admin') || $user->hasRole('admin')) {
-            return true;
-        }
-        // Loan owner / assigned advisor: their own loan.
-        if ($loan->created_by === $user->id || $loan->assigned_advisor === $user->id) {
-            return true;
-        }
-        // Branch managers / BDH are branch-bound — EVEN when they hold the waive
-        // permission (their authority is "of the branch", per permissions.md). This
-        // check takes precedence over the generic waive bypass below.
-        if ($user->hasAnyRole(['branch_manager', 'bdh'])) {
-            return (bool) $loan->branch_id
-                && $user->branches()->where('branches.id', $loan->branch_id)->exists();
-        }
-        // Any other waive-holder (e.g. a non-owner advisor, office staff) can
-        // complete-without-bank regardless of assignee / phase.
-        if ($user->hasPermission('waive_legal_verification')) {
-            return true;
-        }
 
-        return false;
+        return $user !== null && $user->canWaiveLegalVerification($loan);
     }
 
     /**
@@ -1062,8 +1041,8 @@ class LoanStageController extends Controller
         abort_unless(in_array($stageKey, ['sanction_decision', 'technical_valuation'], true), 404);
 
         $allowedActions = $stageKey === 'sanction_decision'
-            ? 'approve,escalate_to_bm,escalate_to_bdh,reject'
-            : 'escalate_to_bm,escalate_to_bdh,reject';
+            ? 'approve,escalate,escalate_to_bm,escalate_to_bdh,reject'
+            : 'escalate,escalate_to_bm,escalate_to_bdh,reject';
 
         $validated = $request->validate([
             'action' => 'required|in:'.$allowedActions,
@@ -1076,16 +1055,11 @@ class LoanStageController extends Controller
         $notesData = $assignment->getNotesData();
         $user = auth()->user();
         $action = $validated['action'];
-        $isAdmin = $user->hasAnyRole(['super_admin', 'admin']);
+        $isAdmin = $user->canActOnAnyStage();
 
         // Escalation level from history (last to_role), independent of base role.
         $history = $notesData['escalation_history'] ?? [];
-        $lastRole = $history ? ($history[count($history) - 1]['to_role'] ?? null) : null;
-        $level = match ($lastRole) {
-            'branch_manager' => 'bm',
-            'bdh' => 'bdh',
-            default => 'base',
-        };
+        $level = $this->escalation->currentLevel($assignment);
 
         // ── Approve (sanction_decision only) ──
         if ($action === 'approve') {
@@ -1118,8 +1092,9 @@ class LoanStageController extends Controller
             ]);
         }
 
-        // ── Escalate (requires remarks) ──
-        if (in_array($action, ['escalate_to_bm', 'escalate_to_bdh'])) {
+        // ── Escalate to the next available level (requires remarks) ──
+        // escalate_to_bm / escalate_to_bdh are legacy aliases of `escalate`.
+        if (in_array($action, ['escalate', 'escalate_to_bm', 'escalate_to_bdh'], true)) {
             if (empty($validated['decision_remarks'])) {
                 return response()->json(['error' => 'Remarks are required for escalation'], 422);
             }
@@ -1131,17 +1106,20 @@ class LoanStageController extends Controller
                 return response()->json(['error' => "Cannot escalate — {$pendingCount} unresolved query/queries on this stage. Resolve all queries first."], 422);
             }
 
-            // Level/role guards (admin bypasses).
-            if (! $isAdmin) {
-                if ($action === 'escalate_to_bm' && $level !== 'base') {
-                    return response()->json(['error' => 'This task has already been escalated.'], 422);
-                }
-                if ($action === 'escalate_to_bdh' && ! ($level === 'bm' && $user->hasRole('branch_manager'))) {
-                    return response()->json(['error' => 'Only a Branch Manager can escalate to BDH.'], 403);
-                }
+            // Once escalated, only decide_escalated_stage holders (or act_on_any_stage) move it further up.
+            if ($level !== 'base' && ! $isAdmin && ! $user->canDecideEscalatedStage()) {
+                return response()->json(['error' => 'You cannot escalate this task further.'], 403);
+            }
+            if ($this->escalation->isTerminal($assignment)) {
+                return response()->json(['error' => 'This task is already at the highest escalation level.'], 422);
             }
 
-            $targetRole = $action === 'escalate_to_bm' ? 'branch_manager' : 'bdh';
+            $target = $this->escalation->nextTarget($loan, $assignment, $user->id);
+            if (! $target) {
+                return response()->json(['error' => 'No user is available at a higher escalation level.'], 422);
+            }
+
+            $targetRole = $target['role'];
             $history[] = [
                 'from_user_id' => $user->id,
                 'from_user_name' => $user->name,
@@ -1154,29 +1132,25 @@ class LoanStageController extends Controller
                 'decision_remarks' => $validated['decision_remarks'],
             ]);
 
+            // A manually chosen user must hold the target role (CSE / staff are never targets).
             $transferTo = $validated['transfer_to'] ?? null;
-            if (! $transferTo) {
-                $transferTo = User::where('is_active', true)
-                    ->whereHas('roles', fn ($q) => $q->where('slug', $targetRole))
-                    ->when($loan->branch_id, fn ($q) => $q->whereHas('branches', fn ($bq) => $bq->where('branches.id', $loan->branch_id)))
-                    ->first()?->id;
+            if ($transferTo && ! $this->escalation->candidates($loan, $targetRole)->whereKey($transferTo)->exists()) {
+                return response()->json(['error' => 'The selected user cannot receive this escalation.'], 422);
             }
-            if ($transferTo) {
-                $this->stageService->transferStage($loan, $stageKey, (int) $transferTo, "Escalated to {$targetRole}: {$validated['decision_remarks']}");
-            }
+            $transferTo = $transferTo ?: $target['user_id'];
 
-            $roleLabel = $action === 'escalate_to_bm' ? 'Branch Manager' : 'BDH';
+            $this->stageService->transferStage($loan, $stageKey, (int) $transferTo, "Escalated to {$targetRole}: {$validated['decision_remarks']}");
 
-            return response()->json(['success' => true, 'message' => "Escalated to {$roleLabel}"]);
+            return response()->json(['success' => true, 'message' => "Escalated to {$target['label']}"]);
         }
 
-        // ── Reject (requires reason; bm/bdh level + BM/BDH, or admin) ──
+        // ── Reject (requires reason; escalated level + decide_escalated_stage, or act_on_any_stage) ──
         if ($action === 'reject') {
             if (empty($validated['rejection_reason']) || strlen($validated['rejection_reason']) < 10) {
                 return response()->json(['error' => 'Rejection reason is required (minimum 10 characters)'], 422);
             }
-            if (! $isAdmin && ! (in_array($level, ['bm', 'bdh'], true) && $user->hasAnyRole(['branch_manager', 'bdh']))) {
-                return response()->json(['error' => 'Only Branch Manager or BDH can reject loans'], 403);
+            if (! $isAdmin && ! ($level !== 'base' && $user->canDecideEscalatedStage())) {
+                return response()->json(['error' => 'Only an escalated-level decision maker can reject this loan.'], 403);
             }
 
             $assignment->mergeNotesData([
@@ -1226,15 +1200,22 @@ class LoanStageController extends Controller
                 $query->whereHas('employerBanks', fn ($q) => $q->where('banks.id', $loan->bank_id));
             }
 
-            // Filter branch-based roles by loan's branch
-            if (in_array($role, ['branch_manager', 'bdh', 'loan_advisor']) && $loan->branch_id) {
-                $query->whereHas('branches', fn ($q) => $q->where('branches.id', $loan->branch_id));
+            // Filter branch-based roles by the loan's branch (Zonal / Regional Heads by zone / region)
+            if (in_array($role, [...Role::BRANCH_SUPERVISOR_SLUGS, 'loan_advisor', 'client_service_executive'], true) && $loan->branch_id) {
+                $query->coveringBranch($loan->branch_id);
             }
         } else {
             // No role filter — resolve from loan's workflow config
             $resolvedRole = $this->stageService->getLoanStageRole($loan, $stageKey);
             if ($resolvedRole === 'task_owner') {
-                $query->whereHas('roles', fn ($q) => $q->whereIn('slug', ['loan_advisor', 'branch_manager', 'bdh']));
+                // CSE takes task-owner work only by manual assignment, and only
+                // where Loan Settings allows the role on this stage.
+                $taskOwnerRoles = ['loan_advisor', ...Role::BRANCH_SUPERVISOR_SLUGS];
+                $stageRoles = Stage::query()->where('stage_key', $stageKey)->first()?->default_role ?? [];
+                if (in_array('client_service_executive', $stageRoles, true)) {
+                    $taskOwnerRoles[] = 'client_service_executive';
+                }
+                $query->whereHas('roles', fn ($q) => $q->whereIn('slug', $taskOwnerRoles));
             } else {
                 $query->whereHas('roles', fn ($q) => $q->where('slug', $resolvedRole));
             }
@@ -1312,8 +1293,7 @@ class LoanStageController extends Controller
             return response()->json(['error' => 'Loan amount can only be changed while the loan is active or on hold.'], 422);
         }
 
-        $isAdmin = $user->hasRole('super_admin') || $user->hasRole('admin');
-        if (! $isAdmin && $kfs->assigned_to !== $user->id) {
+        if (! $user->canActOnAnyStage() && $kfs->assigned_to !== $user->id) {
             return response()->json(['error' => 'Only the KFS stage owner can change the loan amount.'], 403);
         }
 
@@ -1350,26 +1330,6 @@ class LoanStageController extends Controller
 
     private function authorizeView(LoanDetail $loan): void
     {
-        $user = auth()->user();
-        if ($user->hasPermission('view_all_loans')) {
-            return;
-        }
-        if ($loan->created_by === $user->id || $loan->assigned_advisor === $user->id) {
-            return;
-        }
-        if ($loan->stageAssignments()->where('assigned_to', $user->id)->exists()) {
-            return;
-        }
-        if (($user->hasRole('branch_manager') || $user->hasRole('bdh')) && $loan->branch_id) {
-            if ($user->branches()->where('branches.id', $loan->branch_id)->exists()) {
-                return;
-            }
-        }
-        // Connectors may view (read-only) the loans born from their own quotations.
-        if ($user->hasRole('connector') && $loan->quotation_id
-            && $loan->quotation()->where('user_id', $user->id)->exists()) {
-            return;
-        }
-        abort(403);
+        abort_unless(auth()->user()->canViewLoan($loan), 403);
     }
 }

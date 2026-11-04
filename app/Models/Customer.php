@@ -45,7 +45,7 @@ class Customer extends Model
      *  - view_all_loans → everything (admin/super_admin supervisors)
      *  - own: customers created by the user, or linked to any loan they
      *    created / advise on / hold a stage for
-     *  - branch_manager/bdh: customers with a loan in any of the user's branches
+     *  - view_team_customers: customers with a loan in any of the user's team branches
      */
     public function scopeVisibleTo($query, User $user): void
     {
@@ -61,8 +61,8 @@ class Customer extends Model
                         ->orWhereHas('stageAssignments', fn ($sq) => $sq->where('assigned_to', $user->id));
                 });
 
-            if ($user->hasAnyRole(['branch_manager', 'bdh'])) {
-                $branchIds = $user->branches()->pluck('branches.id')->toArray();
+            if ($user->hasPermission('view_team_customers')) {
+                $branchIds = $user->teamBranchIds();
                 if ($branchIds) {
                     $q->orWhereHas('loans', fn ($lq) => $lq->whereIn('branch_id', $branchIds));
                 }

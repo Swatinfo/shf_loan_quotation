@@ -35,9 +35,9 @@
         : ($copyFrom ? old('roles.0', $copyFrom->roles->first()?->slug) : old('roles.0', 'loan_advisor'));
 
     $singleCityRoles = ['bank_employee', 'office_employee'];
-    $multiLocRoles = ['branch_manager', 'bdh', 'loan_advisor'];
+    $multiLocRoles = ['branch_manager', 'zonal_head', 'regional_head', 'bdh', 'loan_advisor', 'client_service_executive'];
     $bankRoles = ['bank_employee', 'office_employee'];
-    $branchRequiredRoles = ['branch_manager', 'bdh', 'loan_advisor', 'office_employee'];
+    $branchRequiredRoles = ['branch_manager', 'zonal_head', 'regional_head', 'bdh', 'loan_advisor', 'office_employee', 'client_service_executive'];
     $psuRoles = ['bank_employee', 'office_employee'];
 
     $bankCities = [];
@@ -142,7 +142,7 @@
         </select>
     </div>
 
-    <div class="uf-field uf-cond" id="ufMultiLocationField" data-show-roles="branch_manager,bdh,loan_advisor"
+    <div class="uf-field uf-cond" id="ufMultiLocationField" data-show-roles="branch_manager,zonal_head,regional_head,bdh,loan_advisor,client_service_executive"
         style="{{ in_array($currentRoleSlug, $multiLocRoles) ? '' : 'display:none;' }}">
         <label class="lbl">Assigned Locations</label>
         <div class="uf-scroll-box">
@@ -248,7 +248,7 @@
             </select>
         </div>
 
-        <div class="uf-field uf-cond" id="ufMultiBranchField" data-show-roles="branch_manager,bdh,loan_advisor,office_employee"
+        <div class="uf-field uf-cond" id="ufMultiBranchField" data-show-roles="branch_manager,zonal_head,regional_head,bdh,loan_advisor,office_employee,client_service_executive"
             style="{{ in_array($currentRoleSlug, $branchRequiredRoles) ? '' : 'display:none;' }}">
             <label class="lbl">Assigned Branches</label>
             <div class="uf-muted uf-oe-default-hint" style="{{ $currentRoleSlug === 'office_employee' ? '' : 'display:none;' }}">
@@ -274,6 +274,51 @@
                         </label>
                     </div>
                 @endforeach
+            </div>
+        </div>
+    </div>
+
+    {{-- ========== Organisation: Zones + Regions ========== --}}
+    @php
+        $userZoneIds = old('assigned_zones', $isEdit
+            ? $targetUser->zones->pluck('id')->all()
+            : ($copyFrom ? $copyFrom->zones->pluck('id')->all() : ($zones->count() === 1 ? [$zones->first()->id] : [])));
+        $userRegionIds = old('assigned_regions', $isEdit
+            ? $targetUser->regions->pluck('id')->all()
+            : ($copyFrom ? $copyFrom->regions->pluck('id')->all() : []));
+    @endphp
+    <input type="hidden" name="org_submitted" value="1">
+    <div class="uf-grid">
+        <div class="uf-field">
+            <label class="lbl">Zones</label>
+            <div class="uf-muted">A Zonal Head sees every branch of their zones.</div>
+            <div class="uf-scroll-box">
+                @forelse ($zones as $zone)
+                    <label class="uf-check">
+                        <input type="checkbox" name="assigned_zones[]" value="{{ $zone->id }}"
+                            {{ in_array($zone->id, $userZoneIds) ? 'checked' : '' }}>
+                        <span>{{ $zone->name }} <span class="uf-muted">({{ $zone->region?->name }})</span></span>
+                    </label>
+                @empty
+                    <span class="uf-muted">No zones defined.</span>
+                @endforelse
+            </div>
+        </div>
+
+        <div class="uf-field uf-cond" id="ufRegionField" data-show-roles="regional_head"
+            style="{{ $currentRoleSlug === 'regional_head' ? '' : 'display:none;' }}">
+            <label class="lbl">Regions</label>
+            <div class="uf-muted">A Regional Head sees every branch of every zone in their regions.</div>
+            <div class="uf-scroll-box">
+                @forelse ($regions as $region)
+                    <label class="uf-check">
+                        <input type="checkbox" name="assigned_regions[]" value="{{ $region->id }}"
+                            {{ in_array($region->id, $userRegionIds) ? 'checked' : '' }}>
+                        <span>{{ $region->name }}</span>
+                    </label>
+                @empty
+                    <span class="uf-muted">No regions defined.</span>
+                @endforelse
             </div>
         </div>
     </div>

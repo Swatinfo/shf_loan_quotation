@@ -411,6 +411,7 @@
                     $('#branchPhoneInput').val($(this).data('phone'));
                     $('#branchManagerInput').val($(this).data('manager-id') || '');
                     $('#branchLocationInput').val($(this).data('location-id') || '');
+                    $('#branchZoneInput').val($(this).data('zone-id') || '');
                     $('#branchFormTitle').text('Edit Branch');
                     var $collapse = $('#branchFormCollapse');
                     if (!$collapse.hasClass('show')) {
@@ -423,6 +424,30 @@
                         block: 'center'
                     });
                     $('#branchNameInput').focus();
+                });
+
+                // Edit region / zone — populate the matching form
+                $(document).on('click', '.shf-edit-org', function() {
+                    var kind = $(this).data('kind'); // 'region' | 'zone'
+                    $('#' + kind + 'EditId').val($(this).data('id'));
+                    $('#' + kind + 'NameInput').val($(this).data('name'));
+                    $('#' + kind + 'CodeInput').val($(this).data('code') || '');
+                    $('#' + kind + 'ActiveInput').prop('checked', String($(this).data('active')) === '1');
+                    if (kind === 'zone') {
+                        $('#zoneRegionInput').val($(this).data('region-id') || '');
+                    }
+                    $('#' + kind + 'FormTitle').text(kind === 'zone' ? 'Edit Zone' : 'Edit Region');
+                    var $collapse = $('#' + kind + 'FormCollapse');
+                    if (!$collapse.hasClass('show')) {
+                        new bootstrap.Collapse($collapse[0], {
+                            toggle: true
+                        });
+                    }
+                    $collapse[0].scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'center'
+                    });
+                    $('#' + kind + 'NameInput').focus();
                 });
 
                 // Delete bank/branch

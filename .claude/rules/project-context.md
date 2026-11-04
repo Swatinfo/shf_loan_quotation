@@ -39,7 +39,7 @@ Shreenathji Home Finance (SHF) -- a bilingual (English/Gujarati) loan management
 - Priorities: low, normal, high, urgent (each with badge class)
 - Optional loan link via `loan_detail_id` (search by loan #, app #, customer name)
 - Comments via `GeneralTaskComment`, status changes, notifications on assignment/completion/comments
-- BDH sees branch users' tasks via `user_branches` pivot
+- `view_team_tasks` holders (default ZH / RH / BDH / CSE; not Branch Head) see tasks of users in their team branches (`User::teamUserIds()`)
 - Admin/super_admin: `view_all_tasks` permission (read-only)
 - Dashboard integration: "Personal Tasks" tab with create modal
 
@@ -54,25 +54,33 @@ Shreenathji Home Finance (SHF) -- a bilingual (English/Gujarati) loan management
 - **Branch association**: Each visit tied to a branch
 - **Visibility** (via `scopeVisibleTo`):
   - `view_all_dvr` permission: see everything
-  - BDH/branch_manager: own visits + branch users' visits
+  - `view_team_dvr` (default BH / ZH / RH / BDH / CSE): own visits + visits by users of their team branches (`User::teamUserIds()`)
   - Others: own visits only
-- **Permissions**: view_dvr, create_dvr, edit_dvr, delete_dvr, view_all_dvr
+- **Permissions**: view_dvr, create_dvr, edit_dvr, delete_dvr, view_all_dvr, view_team_dvr
 
-## Unified Role System (7 Roles)
+## Unified Role System (12 Roles)
+Hierarchy (`roles.hierarchy_level`, 2026-11-04): Managing Director (7) → BDH (6) → Regional Head (5) → Zonal Head (4) → Branch Head (3) → Mortgage Advisor / Bank Services Executive / Client Service Executive (1); super_admin, admin, bank_employee, connector are outside (null). Organisation: Region → Zone → Branch (`regions`, `zones`, `branches.zone_id`, `user_zones`, `user_regions`; Loan Settings → Organization tab). Display names renamed 2026-10-30; slugs unchanged.
 - **super_admin**: Full system access, bypasses all permissions
 - **admin**: System administration, settings, user management
-- **branch_manager**: Branch-level management, quotations, loan stages (`can_be_advisor = true`)
-- **bdh**: Business Development Head, same access as Branch Manager (`can_be_advisor = true`)
-- **loan_advisor**: Quotation creation, loan processing stages (`can_be_advisor = true`)
+- **branch_manager** (label "Branch Head"): Branch-level management, quotations, loan stages (`can_be_advisor = true`)
+- **zonal_head** / **regional_head**: Branch Head permission set + `view_team_tasks`; scope = own branches + every branch of their zones (ZH) / of their regions' zones (RH) (`can_be_advisor = true`)
+- **managing_director**: top of the hierarchy; admin's permission set; sees every branch; final human escalation level; never auto-assigned (`can_be_advisor = false`)
+- **bdh**: Business Development Head, sees every branch; Branch Head set + `assign_quotation_creator`, `change_loan_dme`, `view_management_report`, `view_all_reports` (`can_be_advisor = true`)
+- **loan_advisor** (label "Mortgage Advisor"): Quotation creation, loan processing stages (`can_be_advisor = true`)
 - **bank_employee**: Bank-side loan processing only
-- **office_employee**: Office operations, valuations, docket review, OTC
+- **office_employee** (label "Bank Services Executive"): Office operations, valuations, docket review, OTC
+- **client_service_executive**: BDH's permission set minus `edit_docket_date`; multi-branch (`user_branches`); stage work by manual assignment / transfer only (`Role::MANUAL_ASSIGNMENT_ONLY_SLUGS`); never an escalation target (`can_be_advisor = false`)
+- **connector**: external introducer (quotations only)
+- **Access = permissions + `User::teamBranchIds()`** (trait `App\Traits\HasHierarchyAccess`; super_admin is the only bypass). Scope: super_admin/admin/MD/BDH → all branches; everyone → own `user_branches`; + zone branches for `zonal_head`; + region branches for `regional_head`. Never hard-code roles for access — use/add a permission (`view_team_*`, `reject_loan`, `cancel_reactivate_loan`, `decide_escalated_stage`, …). `Role::BRANCH_SUPERVISOR_SLUGS` / `User::isBranchSupervisor()` remain only for workflow-role semantics (advisor-type stage owners, eligible-user branch filtering).
+- Escalation (sanction_decision / technical_valuation): base → BH → ZH → RH → BDH → MD → admin, empty levels skipped (`StageEscalationService`, `Role::ESCALATION_CHAIN`)
 - Managed via `roles` table + `role_user` pivot (users can have multiple roles)
 - `Role::advisorEligibleSlugs()` returns cached list of roles with `can_be_advisor = true` (5-minute cache)
-- Gujarati labels in `Role::gujaratiLabels()`: super_admin -> 'સુપર એડમિન', admin -> 'એડમિન', branch_manager -> 'બ્રાન્ચ મેનેજર', bdh -> 'બિઝનેસ ડેવલપમેન્ટ હેડ', loan_advisor -> 'લોન સલાહકાર', bank_employee -> 'બેંક કર્મચારી', office_employee -> 'ઓફિસ કર્મચારી'
+- Gujarati labels in `Role::gujaratiLabels()`: super_admin -> 'સુપર એડમિન', admin -> 'એડમિન', branch_manager -> 'બ્રાન્ચ હેડ', zonal_head -> 'ઝોનલ હેડ', regional_head -> 'રીજનલ હેડ', bdh -> 'બિઝનેસ ડેવલપમેન્ટ હેડ', loan_advisor -> 'મોર્ગેજ એડવાઈઝર', bank_employee -> 'બેંક કર્મચારી', office_employee -> 'બેંક સર્વિસીસ એક્ઝિક્યુટિવ', connector -> 'કનેક્ટર', managing_director -> 'મેનેજિંગ ડિરેક્ટર', client_service_executive -> 'ક્લાયન્ટ સર્વિસ એક્ઝિક્યુટિવ'
 
 ## Permission System
-- **44 permissions** in **7 groups**: Settings (8), Quotations (8), Users (5), Loans (14), Tasks (1), DVR (5), System (3)
-- Defined in `config/permissions.php`, seeded via migration
+- **85 permissions** in **8 groups**: Settings (8), Quotations (15), Users (5), Loans (36), Customers (3), Tasks (2), DVR (6), System (10)
+- Defined in `config/permissions.php` (complete catalog), seeded via migration; `OrganizationHierarchySeeder` (run by migration `2026_11_04_165536`) syncs the catalog + role levels and applies first-run defaults
+- `php artisan hierarchy:access-snapshot [--out=] [--compare=]` snapshots/diffs every user's effective access
 - 3-tier resolution: super_admin bypass -> user_permissions grant/deny -> role_permission (any role grants)
 - Middleware: `permission:slug_name` on routes, `active` on all web routes
 - Implementation: `PermissionService::userHasPermission()` called via `User::hasPermission()`
@@ -89,13 +97,13 @@ Shreenathji Home Finance (SHF) -- a bilingual (English/Gujarati) loan management
 - `LoanDetail::scopeVisibleTo($query, $user)` controls who sees what:
   - `view_all_loans` permission: see everything
   - Own loans: `created_by` = user OR `assigned_advisor` = user (all roles)
-  - Stage assigned: user has any `StageAssignment` on the loan — **only for operational roles** `loan_advisor` / `bank_employee` / `office_employee` (2026-10-19). BM/BDH do **not** get loans via stage assignment; they rely on branch scope, so a stage on an out-of-branch loan no longer leaks it to them.
-  - Branch-based: branch_manager/bdh see loans in their branches (via `user_branches` pivot)
+  - Stage assigned: user has any `StageAssignment` on the loan — **only for operational roles** `loan_advisor` / `bank_employee` / `office_employee` / `client_service_executive` (2026-10-19). BM/BDH do **not** get loans via stage assignment; they rely on branch scope, so a stage on an out-of-branch loan no longer leaks it to them.
+  - Team-based: `view_team_loans` holders (BH / ZH / RH / BDH / CSE) see loans in their team branches (`User::teamBranchIds()`)
   - Transfer history: bank_employee/office_employee see loans they appear in `stage_transfers` (transferred_from or transferred_to)
-  - Connector: loans created from their own quotations (`quotation.user_id`); connectors also get the dashboard **Stage Breakdown** scoped to those loans (`LoanPipelineBreakdownService::applyScope` adds the quotation clause for connectors)
+  - Connector (`view_connector_loans`): loans created from their own quotations (`quotation.user_id`); connectors also get the dashboard **Stage Breakdown** scoped to those loans (`LoanPipelineBreakdownService::applyScope` adds the quotation clause for connectors)
 
 ## Task Visibility
 - `GeneralTask::scopeVisibleTo($query, $user)` controls who sees what:
   - `view_all_tasks` permission: see everything (admin, read-only)
   - Own tasks: `created_by` = user OR `assigned_to` = user
-  - BDH: also sees tasks from users in their branches (via `user_branches` pivot, both created_by and assigned_to)
+  - `view_team_tasks` (ZH / RH / BDH / CSE): also sees tasks created by / assigned to users of their team branches (`User::teamUserIds()`)

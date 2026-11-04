@@ -11,9 +11,11 @@ use App\Models\Product;
 use App\Models\ProductPayoutSlab;
 use App\Models\ProductStage;
 use App\Models\ProductStageUser;
+use App\Models\Region;
 use App\Models\Role;
 use App\Models\Stage;
 use App\Models\User;
+use App\Models\Zone;
 use App\Services\LoanStageService;
 use App\Services\PayoutConfigService;
 use Illuminate\Http\JsonResponse;
@@ -443,6 +445,7 @@ class WorkflowConfigController extends Controller
             'phone' => 'nullable|string|max:20',
             'manager_id' => 'required|exists:users,id',
             'location_id' => 'nullable|exists:locations,id',
+            'zone_id' => 'nullable|exists:zones,id',
         ]);
 
         if ($validated['id'] ?? null) {
@@ -452,6 +455,79 @@ class WorkflowConfigController extends Controller
         }
 
         return redirect(route('loan-settings.index').'#branches')->with('success', 'Branch saved');
+    }
+
+    /**
+     * Create / update a region (top organisational unit).
+     */
+    public function storeRegion(Request $request)
+    {
+        $regionId = $request->input('id');
+
+        $validated = $request->validate([
+            'id' => 'nullable|exists:regions,id',
+            'name' => 'required|string|max:255|unique:regions,name,'.($regionId ?? 'NULL'),
+            'code' => 'nullable|string|max:20|unique:regions,code,'.($regionId ?? 'NULL'),
+        ]);
+        $validated['is_active'] = $request->boolean('is_active');
+
+        $region = ($validated['id'] ?? null)
+            ? tap(Region::findOrFail($validated['id']))->update($validated)
+            : Region::create($validated);
+
+        ActivityLog::log('save_region', $region, ['name' => $region->name]);
+
+        return redirect(route('loan-settings.index').'#organization')->with('success', 'Region saved');
+    }
+
+    public function destroyRegion(Region $region): JsonResponse
+    {
+        if ($region->zones()->exists()) {
+            return response()->json(['error' => 'Cannot delete a region that still has zones.'], 422);
+        }
+
+        $region->users()->detach();
+        $region->delete();
+        ActivityLog::log('delete_region', $region, ['name' => $region->name]);
+
+        return response()->json(['success' => true]);
+    }
+
+    /**
+     * Create / update a zone inside a region.
+     */
+    public function storeZone(Request $request)
+    {
+        $zoneId = $request->input('id');
+
+        $validated = $request->validate([
+            'id' => 'nullable|exists:zones,id',
+            'name' => 'required|string|max:255|unique:zones,name,'.($zoneId ?? 'NULL'),
+            'code' => 'nullable|string|max:20|unique:zones,code,'.($zoneId ?? 'NULL'),
+            'region_id' => 'required|exists:regions,id',
+        ]);
+        $validated['is_active'] = $request->boolean('is_active');
+
+        $zone = ($validated['id'] ?? null)
+            ? tap(Zone::findOrFail($validated['id']))->update($validated)
+            : Zone::create($validated);
+
+        ActivityLog::log('save_zone', $zone, ['name' => $zone->name, 'region_id' => $zone->region_id]);
+
+        return redirect(route('loan-settings.index').'#organization')->with('success', 'Zone saved');
+    }
+
+    public function destroyZone(Zone $zone): JsonResponse
+    {
+        if ($zone->branches()->exists()) {
+            return response()->json(['error' => 'Cannot delete a zone that still has branches.'], 422);
+        }
+
+        $zone->users()->detach();
+        $zone->delete();
+        ActivityLog::log('delete_zone', $zone, ['name' => $zone->name]);
+
+        return response()->json(['success' => true]);
     }
 
     /**

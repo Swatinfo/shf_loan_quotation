@@ -74,7 +74,7 @@
                                     @php
                                         $isAdminUser = auth()
                                             ->user()
-                                            ->hasAnyRole(['super_admin', 'admin']);
+                                            ->canViewAllBranches();
                                         $userLocIds = $isAdminUser
                                             ? []
                                             : auth()->user()->locations->pluck('id')->toArray();

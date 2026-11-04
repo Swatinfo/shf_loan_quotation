@@ -35,6 +35,8 @@ Complete schema for SHF Loan Quotation (Laravel 12 + SQLite). All tables, column
 
 ### roles
 
+Rows (12, 2026-11-04) with `hierarchy_level`: managing_director (7), bdh (6), regional_head (5), zonal_head (4), branch_manager ("Branch Head", 3), loan_advisor ("Mortgage Advisor", 1), office_employee ("Bank Services Executive", 1), client_service_executive (1); `null` = outside the hierarchy: super_admin, admin, bank_employee, connector — see `.docs/roles.md`.
+
 | Column | Type | Notes |
 |---|---|---|
 | id | PK | |
@@ -42,7 +44,8 @@ Complete schema for SHF Loan Quotation (Laravel 12 + SQLite). All tables, column
 | slug | string | UNIQUE |
 | description | string | nullable |
 | can_be_advisor | boolean | default false |
-| is_system | boolean | default false (super_admin, admin are system) |
+| is_system | boolean | default false (super_admin, admin, connector are system) |
+| hierarchy_level | unsignedTinyInteger | nullable, after is_system (2026-11-04). 1 = staff (MA/BSE/CSE), 3 = Branch Head, 4 = ZH, 5 = RH, 6 = BDH, 7 = MD; null = outside hierarchy. Synced from `Role::HIERARCHY_LEVELS` by `OrganizationHierarchySeeder` |
 | timestamps | | |
 
 ### role_user (pivot)
@@ -55,7 +58,7 @@ Complete schema for SHF Loan Quotation (Laravel 12 + SQLite). All tables, column
 | id | PK | |
 | name | string | human name |
 | slug | string | UNIQUE, used in `permission:slug` middleware |
-| group | string | Settings, Quotations, Users, Loans, Tasks, DVR, System |
+| group | string | Settings, Quotations, Users, Loans, Customers, Tasks, DVR, System |
 | description | string | nullable |
 | timestamps | | |
 
@@ -81,6 +84,14 @@ Complete schema for SHF Loan Quotation (Laravel 12 + SQLite). All tables, column
 | is_default_office_employee | boolean | default false |
 | UNIQUE (user_id, branch_id) | | |
 | timestamps | | |
+
+### user_zones (pivot, 2026-11-04)
+
+`id`, `user_id` (FK users, CASCADE), `zone_id` (FK zones, CASCADE), timestamps; UNIQUE (user_id, zone_id). Zone membership — widens branch scope only for `zonal_head` (all branches of the zone); an organisational label for everyone else.
+
+### user_regions (pivot, 2026-11-04)
+
+`id`, `user_id` (FK users, CASCADE), `region_id` (FK regions, CASCADE), timestamps; UNIQUE (user_id, region_id). Kept only for `regional_head` users (`UserController::syncOrganisation`); widens their scope to every branch of every zone in the region.
 
 ---
 
@@ -112,7 +123,35 @@ Complete schema for SHF Loan Quotation (Laravel 12 + SQLite). All tables, column
 | is_active | boolean | default true |
 | manager_id | FK users.id | nullable |
 | location_id | FK locations.id | nullable |
+| zone_id | FK zones.id | nullable, after location_id, nullOnDelete (2026-11-04) |
 | audit_columns, soft_deletes, timestamps | | |
+
+### regions (2026-11-04)
+
+| Column | Type | Notes |
+|---|---|---|
+| id | PK | |
+| name | string | UNIQUE |
+| code | varchar(20) | nullable, UNIQUE |
+| is_active | boolean | default true |
+| updated_by | FK users.id | nullable, nullOnDelete |
+| timestamps, soft_deletes | | |
+| deleted_by | FK users.id | nullable, nullOnDelete |
+
+### zones (2026-11-04)
+
+| Column | Type | Notes |
+|---|---|---|
+| id | PK | |
+| region_id | FK regions.id | restrictOnDelete (a region with zones cannot be deleted) |
+| name | string | UNIQUE |
+| code | varchar(20) | nullable, UNIQUE |
+| is_active | boolean | default true |
+| updated_by | FK users.id | nullable, nullOnDelete |
+| timestamps, soft_deletes | | |
+| deleted_by | FK users.id | nullable, nullOnDelete |
+
+Hierarchy: Region → Zone → Branch. Created by `2026_11_04_165535_create_org_hierarchy_tables`; first-run seed (`OrganizationHierarchySeeder`) creates Region "Gujarat" (GJ) → Zone "Saurashtra" (SAU), assigns every zone-less branch to it and attaches every non-admin user to the zone.
 
 ### location_user (pivot)
 `location_id`, `user_id` — UNIQUE; both CASCADE.
@@ -653,28 +692,31 @@ Simple key-value. `setting_key` (PK string), `setting_value` (text), `updated_at
 
 ## Permissions Catalog
 
-**45 permissions across 7 groups.** Managed via `config/permissions.php`, seeded into `permissions` table, assigned via `role_permission` pivot. Note: `skip_loan_stages` was removed in `2026_04_09_211216_create_unified_roles_system`. `edit_docket_date` added `2026_08_10_181927_add_edit_docket_date_permission` (granted to super_admin/admin/bdh/branch_manager).
+**85 permissions across 8 groups** (2026-11-04). Managed via `config/permissions.php` (now the complete catalog), seeded into `permissions` table (`OrganizationHierarchySeeder` syncs name/group/description every run), assigned via `role_permission` pivot. Note: `skip_loan_stages` is disabled project-wide. `edit_docket_date` added `2026_08_10_181927_add_edit_docket_date_permission`.
 
 | Group | Slugs |
 |---|---|
 | Settings (8) | view_settings, edit_company_info, edit_banks, edit_documents, edit_tenures, edit_charges, edit_services, edit_gst |
-| Quotations (11) | create_quotation, generate_pdf, view_own_quotations, view_all_quotations, delete_quotations, download_pdf, download_pdf_branded, download_pdf_plain, hold_quotation, cancel_quotation, resume_quotation |
+| Quotations (15) | create_quotation, edit_quotation, generate_pdf, view_own_quotations, view_all_quotations, delete_quotations, download_pdf, download_pdf_branded, download_pdf_plain, hold_quotation, cancel_quotation, resume_quotation, assign_quotation_creator, view_team_quotations, view_all_branches |
 | Users (5) | view_users, create_users, edit_users, delete_users, assign_roles |
-| Loans (14) | convert_to_loan, view_loans, view_all_loans, create_loan, edit_loan, delete_loan, manage_loan_documents, upload_loan_documents, download_loan_documents, delete_loan_files, manage_loan_stages, edit_docket_date, add_remarks, manage_workflow_config |
-| Tasks (1) | view_all_tasks |
-| DVR (5) | view_dvr, create_dvr, edit_dvr, delete_dvr, view_all_dvr |
-| System (4) | change_own_password, manage_permissions, view_activity_log, view_reports |
+| Loans (36) | convert_to_loan, view_loans, view_all_loans, view_connector_loans, create_loan, edit_loan, delete_loan, manage_loan_documents, upload_loan_documents, download_loan_documents, delete_loan_files, manage_loan_stages, skip_loan_stages, reset_loan_stages, waive_legal_verification, verify_original_documents, edit_docket_date, add_remarks, manage_workflow_config, transfer_loan_stages, reject_loan, change_loan_status, view_loan_timeline, manage_disbursement, manage_valuation, raise_query, resolve_query, change_payout_user, finalize_payout, view_team_loans, change_loan_dme, cancel_reactivate_loan, decide_escalated_stage, override_sanction_stage, resolve_any_query, act_on_any_stage |
+| Customers (3) | view_customers, manage_customers, view_team_customers |
+| Tasks (2) | view_all_tasks, view_team_tasks |
+| DVR (6) | view_dvr, create_dvr, edit_dvr, delete_dvr, view_all_dvr, view_team_dvr |
+| System (10) | change_own_password, manage_permissions, impersonate_users, view_activity_log, view_reports, import_disbursement_data, view_dashboard, manage_notifications, view_management_report, view_all_reports |
 
-**Additional extensions** (seeded in migrations beyond config): `manage_customers`, `view_customers`, `impersonate_users`, `view_dashboard`, `manage_notifications`, `transfer_loan_stages`, `reject_loan`, `change_loan_status`, `view_loan_timeline`, `manage_disbursement`, `manage_valuation`, `raise_query`, `resolve_query`.
+New 2026-11-04 hierarchy permissions and their default roles: see `.docs/permissions.md` → "Hierarchy permissions".
 
 ### Role → default permission map
 
 - **super_admin** — all permissions (bypass via `PermissionService`)
 - **admin** — all except `delete_users`, `delete_loan`, branded/plain PDF variants
-- **branch_manager / bdh** — quotations, loans (not delete), remarks, advisor + manager tasks
-- **loan_advisor** — create_quotation, generate_pdf, view_own_quotations, download_pdf, change_own_password, view_dashboard, manage_notifications, convert_to_loan, view_loans, create_loan, edit_loan, manage_loan_documents, manage_loan_stages, add_remarks, upload_loan_documents, download_loan_documents, manage_customers, view_customers, transfer_loan_stages, reject_loan, change_loan_status, view_loan_timeline, manage_disbursement, raise_query, resolve_query
+- **managing_director** — copy of admin's set (on creation)
+- **branch_manager / zonal_head / regional_head / bdh** — quotations, loans (not delete), remarks, advisor + manager tasks, plus the team (`view_team_*`) and supervisor permissions (see `.docs/roles.md`)
+- **client_service_executive** — copy of BDH's set minus `edit_docket_date` (on creation)
+- **loan_advisor** — create_quotation, generate_pdf, view_own_quotations, download_pdf, change_own_password, view_dashboard, manage_notifications, convert_to_loan, view_loans, create_loan, edit_loan, manage_loan_documents, manage_loan_stages, add_remarks, upload_loan_documents, download_loan_documents, manage_customers, view_customers, transfer_loan_stages, change_loan_status, view_loan_timeline, manage_disbursement, raise_query, resolve_query (`reject_loan` revoked by the hierarchy seeder's first run)
 - **bank_employee** — change_own_password, view_dashboard, manage_notifications, view_loans, add_remarks, download_loan_documents, view_customers, view_loan_timeline, raise_query
-- **office_employee** — change_own_password, view_dashboard, manage_notifications, view_loans, edit_loan, manage_loan_documents, manage_loan_stages, add_remarks, upload_loan_documents, download_loan_documents, view_customers, transfer_loan_stages, reject_loan, change_loan_status, view_loan_timeline, manage_valuation, raise_query
+- **office_employee** — change_own_password, view_dashboard, manage_notifications, view_loans, edit_loan, manage_loan_documents, manage_loan_stages, add_remarks, upload_loan_documents, download_loan_documents, view_customers, change_loan_status, view_loan_timeline, manage_valuation, raise_query (`transfer_loan_stages` + `reject_loan` revoked by the hierarchy seeder's first run)
 
 ### Resolution order (PermissionService)
 
@@ -693,7 +735,7 @@ Simple key-value. `setting_key` (PK string), `setting_value` (text), `updated_at
 - **Branch**: Rajkot Main Office
 - **Banks**: HDFC Bank, ICICI Bank, Axis Bank, Kotak Mahindra Bank
 - **Stages**: 17 enabled stages including 5 parallel sub-stages
-- **Roles**: 7 (super_admin, admin, branch_manager, bdh, loan_advisor, bank_employee, office_employee)
+- **Roles**: 7 (super_admin, admin, branch_manager, bdh, loan_advisor, bank_employee, office_employee); later migrations add connector, zonal_head, regional_head, and `OrganizationHierarchySeeder` (also called from `DatabaseSeeder` and migration `2026_11_04_165536`) adds managing_director + client_service_executive and the Region/Zone seed
 - **Products**: multiple per bank
 - **Users**: 1 admin + sample per role (development seeds only)
 

@@ -24,13 +24,15 @@ Validation (inline):
 - `is_active` — boolean
 - `roles[]` — required array, min:1 (by slug)
 - `default_branch_id` — nullable exists
+- `assigned_zones[]` / `assigned_regions[]` (2026-11-04) — Zones checkboxes (shown for all users; prefilled on create when only one zone exists) and Regions checkboxes (shown only for `regional_head`). A hidden `org_submitted=1` marks forms that carry these fields, so older forms / API callers that omit it never wipe membership.
 - `assigned_banks[]` — nullable exists. Empty values are stripped before validation via `normalizeAssignedBanks()` because the role-conditional bank `<select>` stays hidden (not removed) in the DOM for non-bank roles and posts its empty placeholder option — otherwise it would fail `exists:banks,id` with "The selected assigned_banks.0 is invalid".
 
 Operations (on save):
 
 1. Create/update `User` record (password cast auto-hashes).
 2. `roles()->sync()` via slug → ID mapping.
-3. `syncUserBranches()` — multi-branch assignment + per-branch OE default flags (clears prior OE defaults).
+3. `syncUserBranches()` — multi-branch assignment (multi-location / branch-required roles in `_form.blade.php` + `public/newtheme/pages/user-form.js` include `zonal_head` / `regional_head` / `client_service_executive`) + per-branch OE default flags (clears prior OE defaults).
+3a. `syncOrganisation()` (only when `org_submitted`) — syncs `user_zones` from `assigned_zones[]`; syncs `user_regions` from `assigned_regions[]` only when the user has the `regional_head` role (otherwise regions are cleared); then `forgetTeamScope()`. Zone membership widens scope only for `zonal_head`, region membership only for `regional_head` (see `roles.md`).
 4. `syncBankAssignments()` — `bank_employees` pivot for `bank_employee` / `office_employee` roles, with city-level defaults.
 5. `replaceProductStageUsers()` — bulk-swaps old user with new in `product_stage_users` (per product).
 6. Syncs `location_user` pivot.
@@ -109,6 +111,10 @@ There's no hard scope filter on the users list — anyone with `view_users` sees
 | `taskBank()` | `task_bank_id` — default bank for "new task" on dashboard |
 | `employerBanks()` | `bank_employees` pivot — for bank_employee / office_employee role users, with `is_default` + `location_id` |
 | `locations()` | `location_user` pivot — serviceable cities |
+| `zones()` | `user_zones` pivot (trait `HasHierarchyAccess`) — zone membership; a Zonal Head's scope = every branch of their zones |
+| `regions()` | `user_regions` pivot (trait `HasHierarchyAccess`) — regional_head only; scope = every branch of every zone in their regions |
+
+Roles with no `user_branches` scope restriction: super_admin, admin, `managing_director`, `bdh` see every branch (`Role::ALL_BRANCH_SLUGS`). `client_service_executive` is multi-branch (`user_branches`) like a Branch Head. Team scope helper: `User::teamBranchIds()`.
 
 These all power the **auto-assignment** resolution in `LoanStageService::findBestAssignee()`. See `user-assignment.md`.
 

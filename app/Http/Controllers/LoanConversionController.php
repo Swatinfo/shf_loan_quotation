@@ -19,8 +19,8 @@ class LoanConversionController extends Controller
 
     public function showConvertForm(Quotation $quotation)
     {
-        if (! auth()->user()->canCreateLoans()) {
-            abort(403, 'You do not have permission to create loans.');
+        if (! auth()->user()->hasPermission('convert_to_loan')) {
+            abort(403, 'You do not have permission to convert quotations to loans.');
         }
         if ($quotation->is_converted) {
             return redirect()->route('loans.show', $quotation->loan_id)

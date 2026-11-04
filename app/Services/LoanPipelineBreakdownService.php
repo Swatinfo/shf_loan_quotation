@@ -46,7 +46,7 @@ class LoanPipelineBreakdownService
             return [['scope' => 'all', 'label' => 'All data']];
         }
 
-        if ($requester->hasRole('branch_manager') || $requester->hasRole('bdh')) {
+        if ($requester->hasPermission('view_team_loans')) {
             return [
                 ['scope' => 'own', 'label' => 'My data'],
                 ['scope' => 'branch', 'label' => 'My Branch'],
@@ -60,8 +60,7 @@ class LoanPipelineBreakdownService
     public function canFilterByUser(User $requester): bool
     {
         return $requester->hasPermission('view_all_loans')
-            || $requester->hasRole('branch_manager')
-            || $requester->hasRole('bdh');
+            || $requester->hasPermission('view_team_loans');
     }
 
     /**
@@ -79,7 +78,7 @@ class LoanPipelineBreakdownService
         $query = User::selectable()->with('roles');
 
         if (! $requester->hasPermission('view_all_loans')) {
-            $branchIds = $requester->branches()->pluck('branches.id')->all();
+            $branchIds = $requester->teamBranchIds();
             if (empty($branchIds)) {
                 return [];
             }
@@ -124,7 +123,7 @@ class LoanPipelineBreakdownService
     {
         $query = Branch::active()->orderBy('name');
         if (! $requester->hasPermission('view_all_loans')) {
-            $branchIds = $requester->branches()->pluck('branches.id')->all();
+            $branchIds = $requester->teamBranchIds();
             $query->whereIn('id', $branchIds ?: [-1]);
         }
 
@@ -216,7 +215,7 @@ class LoanPipelineBreakdownService
             return User::where('id', $userId)->where('is_active', true)->exists() ? $userId : null;
         }
 
-        $branchIds = $requester->branches()->pluck('branches.id')->all();
+        $branchIds = $requester->teamBranchIds();
         if (empty($branchIds)) {
             return null;
         }
@@ -352,7 +351,7 @@ class LoanPipelineBreakdownService
         }
 
         if ($scope === 'branch') {
-            $branchIds = $requester->branches()->pluck('branches.id')->all();
+            $branchIds = $requester->teamBranchIds();
             $query->whereIn('branch_id', $branchIds ?: [-1]);
 
             return;
@@ -360,7 +359,7 @@ class LoanPipelineBreakdownService
 
         // own — the target user's personal involvement (self by default)
         $targetId = $userId ?? $requester->id;
-        $isConnector = $requester->hasRole('connector');
+        $isConnector = $requester->hasPermission('view_connector_loans');
         $query->where(function ($q) use ($targetId, $isConnector) {
             $q->where('created_by', $targetId)
                 ->orWhere('assigned_advisor', $targetId)

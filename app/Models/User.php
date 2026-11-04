@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\PermissionService;
+use App\Traits\HasHierarchyAccess;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -14,7 +15,7 @@ use NotificationChannels\WebPush\HasPushSubscriptions;
 
 class User extends Authenticatable
 {
-    use HasFactory, HasPushSubscriptions, Impersonate, Notifiable;
+    use HasFactory, HasHierarchyAccess, HasPushSubscriptions, Impersonate, Notifiable;
 
     /**
      * Get advisor-eligible role slugs (from cached DB query).
@@ -155,6 +156,15 @@ class User extends Authenticatable
         return $this->hasRole('loan_advisor');
     }
 
+    /**
+     * Whether the user holds a branch-scoped supervisor role
+     * (Branch Head / Zonal Head / Regional Head / BDH).
+     */
+    public function isBranchSupervisor(): bool
+    {
+        return $this->hasAnyRole(Role::BRANCH_SUPERVISOR_SLUGS);
+    }
+
     public function hasWorkflowRole(): bool
     {
         return $this->hasAnyRole(static::advisorEligibleRoles()) || $this->hasRole('bank_employee') || $this->hasRole('office_employee');
@@ -162,11 +172,7 @@ class User extends Authenticatable
 
     public function canCreateLoans(): bool
     {
-        if ($this->isSuperAdmin() || $this->isAdmin()) {
-            return true;
-        }
-
-        return $this->hasAnyRole(static::advisorEligibleRoles());
+        return $this->hasPermission('create_loan');
     }
 
     // ── Permission ──
@@ -184,15 +190,6 @@ class User extends Authenticatable
     public function canResetLoanStages(): bool
     {
         return $this->hasPermission('reset_loan_stages');
-    }
-
-    /**
-     * Whether this account may override a loan's expected docket date after the
-     * Sanction stage. Gated by the `edit_docket_date` permission.
-     */
-    public function canEditDocketDate(): bool
-    {
-        return $this->hasPermission('edit_docket_date');
     }
 
     // ── Display Helpers ──

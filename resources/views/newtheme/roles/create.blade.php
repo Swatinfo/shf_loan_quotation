@@ -80,7 +80,7 @@
                             <label class="rlf-check">
                                 <input type="checkbox" name="can_be_advisor" value="1"
                                     {{ old('can_be_advisor') ? 'checked' : '' }}>
-                                <span>Can be assigned as Loan Advisor</span>
+                                <span>Can be assigned as Mortgage Advisor</span>
                             </label>
                             <div class="rlf-hint">Users with this role will appear in the advisor dropdown when creating/editing loans.</div>
                         </div>

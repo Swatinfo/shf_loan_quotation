@@ -57,8 +57,8 @@
                     <div class="dx-field">
                         <label class="lbl">View</label>
                         <select id="dxView" class="select">
-                            <option value="my_visits" @selected(! $canViewAll && ! $isBdh && ! $isBranchManager)>My Visits</option>
-                            @if ($isBdh || $isBranchManager)
+                            <option value="my_visits" @selected(! $canViewAll && ! $canViewTeam)>My Visits</option>
+                            @if ($canViewTeam)
                                 <option value="my_branch" @selected(! $canViewAll)>My Branch</option>
                             @endif
                             @if ($canViewAll)
@@ -98,7 +98,7 @@
                             <option value="all">All</option>
                         </select>
                     </div>
-                    @if ($canViewAll || $isBdh || $isBranchManager)
+                    @if ($canViewAll || $canViewTeam)
                         <div class="dx-field">
                             <label class="lbl">User</label>
                             <select id="dxUser" class="select">

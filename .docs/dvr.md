@@ -22,6 +22,7 @@ Autocomplete helpers: `/dvr/search-loans`, `/dvr/search-quotations`, `/dvr/searc
 | `edit_dvr` | `PUT`, `PATCH` (mark follow-up done) |
 | `delete_dvr` | `DELETE` |
 | `view_all_dvr` | expands visibility scope to all users |
+| `view_team_dvr` | (2026-11-04) expands visibility to visits by users of the holder's team branches; also enables the `my_branch` list view. Default: Branch Head, Zonal Head, Regional Head, BDH, Client Service Executive |
 
 ## Model
 
@@ -70,7 +71,7 @@ UI reads keys from the model, labels from config. Don't hardcode labels in Blade
 `scopeVisibleTo($user)`:
 
 1. If user has `view_all_dvr` → all visits
-2. If user is `branch_manager` or `bdh` → own visits + visits from users in their branches (via `user_branches` pivot)
+2. If user has `view_team_dvr` → own visits + visits by any user in `User::teamUserIds()` (users attached via `user_branches` to the holder's team branches — own branches; plus every branch of their zones for a Zonal Head and of their regions' zones for a Regional Head; all branches for admin / MD / BDH). `isVisibleTo()` applies the same rule.
 3. Else → own visits only
 
 ## Create flow
@@ -119,7 +120,7 @@ Each DVR can have:
 `GET /dvr/data` (DataTables server-side):
 
 Filters:
-- `view`: `my_visits` (default), `my_branch` (BDH/BM only), `all`
+- `view`: `my_visits` (default), `my_branch` (branch supervisors only), `all`
 - `contact_type`, `purpose` — key filters
 - `follow_up`: `active` (needed + not done), `pending` (same + not past), `overdue` (past, not done), `done`, `all`
 - `date_from`, `date_to` (d/m/Y)

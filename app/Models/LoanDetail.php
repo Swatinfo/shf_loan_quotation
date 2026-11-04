@@ -547,7 +547,7 @@ class LoanDetail extends Model
 
         // Check new roles system first
         if ($user->relationLoaded('roles') && $user->roles->isNotEmpty()) {
-            $priorityOrder = ['bank_employee', 'office_employee', 'bdh', 'branch_manager', 'loan_advisor'];
+            $priorityOrder = ['bank_employee', 'office_employee', 'bdh', 'regional_head', 'zonal_head', 'branch_manager', 'loan_advisor'];
             foreach ($priorityOrder as $slug) {
                 if ($user->roles->contains('slug', $slug)) {
                     return $slug;
@@ -764,13 +764,14 @@ class LoanDetail extends Model
             // stages (advisors, bank/office employees). BM/BDH deliberately do NOT get
             // it — they see their own loans + everything in their branch, not a loan
             // outside their branch just because they're assigned one stage of it.
-            if ($user->hasAnyRole(['loan_advisor', 'bank_employee', 'office_employee'])) {
+            if ($user->hasAnyRole(['loan_advisor', 'bank_employee', 'office_employee', 'client_service_executive'])) {
                 $q->orWhereHas('stageAssignments', fn ($sq) => $sq->where('assigned_to', $user->id));
             }
 
-            // Branch managers and BDHs can see all loans in their branches
-            if ($user->hasRole('branch_manager') || $user->hasRole('bdh')) {
-                $branchIds = $user->branches()->pluck('branches.id')->toArray();
+            // view_team_loans: every loan in the user's hierarchy scope
+            // (Branch Head: own branches, Zonal Head: zone, Regional Head: region, BDH/MD: all).
+            if ($user->hasPermission('view_team_loans')) {
+                $branchIds = $user->teamBranchIds();
                 if ($branchIds) {
                     $q->orWhereIn('branch_id', $branchIds);
                 }
@@ -783,7 +784,7 @@ class LoanDetail extends Model
 
             // Connectors see (read-only) the loans created from their own quotations
             // (quotation ownership is tracked by user_id).
-            if ($user->hasRole('connector')) {
+            if ($user->hasPermission('view_connector_loans')) {
                 $q->orWhereHas('quotation', fn ($sq) => $sq->where('user_id', $user->id));
             }
         });
