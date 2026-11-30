@@ -765,6 +765,7 @@ class DashboardController extends Controller
             'branchOptions' => $service->branchOptions($user),
             'defaultPeriod' => LoanPipelineBreakdownService::DEFAULT_PERIOD,
             'periods' => [
+                ['value' => 'pipeline', 'label' => 'Pipeline view'],
                 ['value' => 'month', 'label' => 'Current Month'],
                 ['value' => 'last_month', 'label' => 'Last Month'],
                 ['value' => 'quarter', 'label' => 'Current Quarter'],

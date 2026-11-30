@@ -53,7 +53,7 @@ return [
             ['slug' => 'reset_loan_stages', 'name' => 'Reset Loan Stages', 'description' => 'Rewind a loan to an earlier stage (destructive: clears all following stages + dependent data)'],
             ['slug' => 'waive_legal_verification', 'name' => 'Waive Legal Verification', 'description' => 'Complete Legal Verification without sending to bank, at any phase (in addition to the loan owner / branch manager / BDH)'],
             ['slug' => 'verify_original_documents', 'name' => 'Verify Original Documents', 'description' => 'Complete Original Document Verification (seen original) even when not the stage assignee'],
-            ['slug' => 'edit_docket_date', 'name' => 'Edit Docket Date', 'description' => 'Override a loan\'s expected docket date after sanction (with a reason)'],
+            ['slug' => 'edit_docket_date', 'name' => 'Edit Docket Date', 'description' => 'Override a loan\'s expected docket date once it has been entered (with a reason)'],
             ['slug' => 'add_remarks', 'name' => 'Add Remarks', 'description' => 'Add remarks to loan stages'],
             ['slug' => 'manage_workflow_config', 'name' => 'Manage Workflow Config', 'description' => 'Configure banks, products, branches, stage workflows'],
             ['slug' => 'transfer_loan_stages', 'name' => 'Transfer Loan Stages', 'description' => 'Transfer stage assignment to another user'],

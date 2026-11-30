@@ -1,3 +1,45 @@
+# TODO — Pipeline view: Technical/Legal Completed excludes disbursed loans  ← CURRENT (2026-11-30)
+
+- [x] Service: `classifyStageStatus()` pipeline flag + `hasMovedToDisbursement()` (completed / partial_disbursed / partial_completed / any tranche)
+- [x] Test: StageBreakdownTest 27/27 (1 new) + Pint
+- [x] Docs: dashboard.md, services-reference.md
+- [x] `.gitignore`: `/live_diff/`
+- [ ] Open: also drop on_hold / cancelled / rejected from Completed? (awaiting user)
+- [ ] Not committed — awaiting user confirmation
+
+---
+
+# TODO — Stage breakdown: Pipeline view + DME "My data" + stage-correct Hold/Reject/Withdrawn  ← CURRENT (2026-11-21)
+
+Decisions (user-approved 2026-11-21):
+- "My data" (own scope, all periods) = loans where dme_user_id = user (any role); connector quotation rule kept; selected-user block = that user's DME loans.
+- Hold stage derived (no schema change): parallel loan on hold with technical open → Technical Hold; legal open → Legal Hold (both possible); else Sanction Hold.
+- Rejected by rejected_stage: technical/legal tiles only their own stage; Sanction = any other stage. All cancelled → Sanction Withdrawn.
+- Technical/Legal Not Initiated/Under Process/Query exclude on_hold/cancelled/rejected loans (all periods). New Hold tile on Technical + Legal.
+- New period `pipeline` (label "Pipeline view") = default + first option. Per-tile windows: active = all time; Hold/Reject/Withdrawn = prev-month start → today; Disbursement (by disbursement_date, gross) + OTC Cleared (settled tranches) = current month; Spill/Logged In/Awaiting OTC/Balance to Disburse = all time. Balance = Σ max(0, target − disbursed) for partial_disbursed/partial_completed. Disbursement subtotal hidden in pipeline view.
+
+- [x] 1. Service: DME scope
+- [x] 2. Service: stage-correct hold/reject/withdrawn + Technical/Legal exclusion + Hold tile
+- [x] 3. Service: pipeline period, per-tile windows, pipeline disbursement tiles, multi-membership aggregate/loanIdsFor
+- [x] 4. DashboardController period list; dashboard.js subtotal null; loans.js default + banner
+- [x] 5. Tests (StageBreakdownTest 26/26 incl. 7 new; full suite 538/538) + Pint
+- [x] 6. Docs (dashboard.md, services-reference.md, lessons)
+- [ ] Not committed — awaiting user confirmation
+
+---
+
+# TODO — Docket-date override once the date is entered (not only after Sanction)  ← CURRENT (2026-11-21)
+
+- [x] `LoanDetail::hasDocketDateEntered()` (expected_docket_date OR completed app_number custom date / non-zero offset) + `currentDocketDateInput()`
+- [x] LoanController show/updateDocketDate + LoanStageController index: `sanctionDone` gate → `docketDateEntered`
+- [x] show/stages blades: button + modal include + Docket Date info row use the new gate; data-current falls back to app_number custom date
+- [x] LoanStageService sanction completion: compute expected_docket_date only when null (keeps a pre-Sanction override)
+- [x] Tests (LoanDocketDateUpdateTest 20/20; related 55/55), Pint, view:cache
+- [x] Docs: loans.md, workflow-developer.md, services-reference, routes-reference, permissions.php description, routes comment
+- [ ] Not committed — awaiting user confirmation
+
+---
+
 # TODO — Org hierarchy (MD/CSE roles, Region/Zone, permission-driven access, escalation chain, docket date)  ← CURRENT (2026-11-04)
 
 Decisions (user-approved 2026-11-04):

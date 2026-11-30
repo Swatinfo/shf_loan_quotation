@@ -24,14 +24,47 @@ use Illuminate\Support\Facades\Cache;
  * a loan.created_at fallback for pending placeholders that have no event yet. This
  * mirrors the Management report's milestone dating (so e.g. disbursement reconciles).
  * Classification is single-pass in PHP (one fetch per scope, then precedence rules)
- * so buckets within a section never overlap. See tasks/todo.md for the locked spec.
+ * so buckets within a section never overlap — except the "Pipeline view" Disbursement
+ * section, whose tiles intentionally overlap (subtotal hidden). See tasks/todo.md.
+ *
+ * "My data" (own scope) = loans whose DME (`dme_user_id`) is the target user.
+ * Hold / Rejected are attributed to the stage they belong to: a rejection by
+ * `rejected_stage`; a hold (no stage stored) to Technical / Legal while that stage is
+ * still open during parallel processing, else to Sanction. Every cancelled loan is
+ * Sanction → Withdrawn.
+ *
+ * "Pipeline view" (`pipeline`, the default period) gives every tile its own window:
+ * active states all time, Hold / Rejected / Withdrawn from the previous month's start
+ * to today, Disbursement + OTC Cleared the current month.
  */
 class LoanPipelineBreakdownService
 {
-    /** Calendar periods. 'all' = no lower bound, 'custom' = explicit from/to. */
-    public const PERIODS = ['month', 'last_month', 'quarter', 'half', 'all', 'custom'];
+    /** Periods. 'pipeline' = per-tile windows, 'all' = no lower bound, 'custom' = explicit from/to. */
+    public const PERIODS = ['pipeline', 'month', 'last_month', 'quarter', 'half', 'all', 'custom'];
 
-    public const DEFAULT_PERIOD = 'month';
+    public const DEFAULT_PERIOD = 'pipeline';
+
+    /** Pipeline view: tiles windowed from the previous month's start to today. */
+    private const PIPELINE_RECENT_TILES = [
+        'sanction' => ['hold', 'withdrawn', 'rejected'],
+        'technical' => ['hold', 'rejected'],
+        'legal' => ['hold', 'rejected'],
+    ];
+
+    /** Pipeline view: tiles windowed to the current month (1st → today). Everything else is all time. */
+    private const PIPELINE_MONTH_TILES = [
+        'disbursement' => ['disbursed', 'otc_cleared'],
+    ];
+
+    /** Loan statuses that take a loan out of the Technical / Legal working tiles. */
+    private const PARKED_STATUSES = ['on_hold', 'cancelled', 'rejected'];
+
+    /** Loan statuses past disbursement — dropped from the Pipeline-view Technical / Legal "Completed" tiles. */
+    private const POST_DISBURSEMENT_STATUSES = [
+        LoanDetail::STATUS_COMPLETED,
+        LoanDetail::STATUS_PARTIAL_DISBURSED,
+        LoanDetail::STATUS_PARTIAL_COMPLETED,
+    ];
 
     private const CACHE_TTL = 60; // seconds
 
@@ -184,12 +217,12 @@ class LoanPipelineBreakdownService
 
         $ids = [];
         foreach ($this->loans($requester, $scope, $userId, $window, $filters) as $loan) {
-            $classified = $this->classifyLoan($loan)[$section] ?? null;
+            $classified = $this->classifyLoan($loan, $window)[$section] ?? [];
             // The derived "Total Disbursed" tile matches any disbursed loan
             // (OTC pending, partially completed, or OTC clearance).
-            $matches = $bucket === 'total' && $section === 'disbursement'
-                ? in_array($classified, ['entry', 'entry_settled', 'otc'], true)
-                : $classified === $bucket;
+            $matches = $bucket === 'total' && $section === 'disbursement' && ! $this->isPipeline($window)
+                ? array_intersect($classified, ['entry', 'entry_settled', 'otc']) !== []
+                : in_array($bucket, $classified, true);
 
             if ($matches && $this->bucketInWindow($loan, $section, $bucket, $window)) {
                 $ids[] = (int) $loan->id;
@@ -259,6 +292,19 @@ class LoanPipelineBreakdownService
             return ['period' => 'all', 'from' => null, 'to' => null, 'label' => 'All time (up to '.$now->format('d M Y').')'];
         }
 
+        if ($period === 'pipeline') {
+            $today = $now->format('d M Y');
+
+            return [
+                'period' => 'pipeline',
+                'from' => null,
+                'to' => null,
+                'label' => 'Pipeline view · Active: all time · Hold / Reject / Withdrawn: '
+                    .$now->subMonthNoOverflow()->startOfMonth()->format('d M Y').' – '.$today
+                    .' · Disbursed / OTC Cleared: '.$now->startOfMonth()->format('d M Y').' – '.$today,
+            ];
+        }
+
         // Calendar windows.
         [$f, $t] = match ($period) {
             'last_month' => [$now->subMonthNoOverflow()->startOfMonth(), $now->subMonthNoOverflow()->endOfMonth()],
@@ -293,6 +339,38 @@ class LoanPipelineBreakdownService
     /**
      * @param  array{period:string,from:?string,to:?string,label:string}  $window
      */
+    private function isPipeline(array $window): bool
+    {
+        return $window['period'] === 'pipeline';
+    }
+
+    /**
+     * The window a single tile is filtered by. Every period except the Pipeline view
+     * uses one window for all tiles; the Pipeline view gives each tile its own:
+     * Hold / Rejected / Withdrawn → previous month's start to today, Disbursement +
+     * OTC Cleared → current month (1st → today), everything else → all time.
+     *
+     * @param  array{period:string,from:?string,to:?string,label:string}  $window
+     * @return array{period:string,from:?string,to:?string,label:string}
+     */
+    private function bucketWindow(string $section, string $bucket, array $window): array
+    {
+        if (! $this->isPipeline($window)) {
+            return $window;
+        }
+
+        $now = CarbonImmutable::now();
+        $from = null;
+        $to = null;
+        if (in_array($bucket, self::PIPELINE_RECENT_TILES[$section] ?? [], true)) {
+            [$from, $to] = [$now->subMonthNoOverflow()->startOfMonth()->toDateString(), $now->toDateString()];
+        } elseif (in_array($bucket, self::PIPELINE_MONTH_TILES[$section] ?? [], true)) {
+            [$from, $to] = [$now->startOfMonth()->toDateString(), $now->toDateString()];
+        }
+
+        return ['period' => 'pipeline', 'from' => $from, 'to' => $to, 'label' => $window['label']];
+    }
+
     /**
      * @param  array{period:string,from:?string,to:?string,label:string}  $window
      * @param  array{bank_id:?int,product_id:?int,branch_id:?int}  $filters
@@ -320,7 +398,7 @@ class LoanPipelineBreakdownService
         // NOTE: no created_at filter here — each bucket is date-gated by its OWN stage
         // event date (see bucketInWindow), with a created_at fallback for pending rows.
         $query = LoanDetail::query()
-            ->select(['id', 'loan_amount', 'sanctioned_amount', 'status', 'current_stage', 'created_at', 'status_changed_at', 'rejected_at'])
+            ->select(['id', 'loan_amount', 'sanctioned_amount', 'status', 'current_stage', 'created_at', 'status_changed_at', 'rejected_at', 'rejected_stage'])
             ->with([
                 'stageAssignments:id,loan_id,stage_key,status,started_at,completed_at',
                 'stageQueries' => fn ($q) => $q->active()->select(['id', 'loan_id', 'stage_key', 'status', 'created_at']),
@@ -357,14 +435,11 @@ class LoanPipelineBreakdownService
             return;
         }
 
-        // own — the target user's personal involvement (self by default)
+        // own — loans whose DME is the target user (self by default), whatever the role.
         $targetId = $userId ?? $requester->id;
         $isConnector = $requester->hasPermission('view_connector_loans');
         $query->where(function ($q) use ($targetId, $isConnector) {
-            $q->where('created_by', $targetId)
-                ->orWhere('assigned_advisor', $targetId)
-                ->orWhereHas('stageAssignments', fn ($s) => $s->where('assigned_to', $targetId))
-                ->orWhereHas('stageTransfers', fn ($s) => $s->where('transferred_from', $targetId)->orWhere('transferred_to', $targetId));
+            $q->where('dme_user_id', $targetId);
 
             // Connectors are involved via the quotation they authored, not via
             // creation/assignment — so include loans from their quotations.
@@ -382,7 +457,8 @@ class LoanPipelineBreakdownService
      */
     private function aggregate(Collection $loans, string $scope, ?int $userId, array $window, string $label, array $filters): array
     {
-        $defs = $this->sectionDefs();
+        $pipeline = $this->isPipeline($window);
+        $defs = $this->sectionDefs($pipeline);
 
         // seed accumulators
         $acc = [];
@@ -395,21 +471,22 @@ class LoanPipelineBreakdownService
         $totalLoanIds = [];
         $totalAmount = 0;
         foreach ($loans as $loan) {
-            $buckets = $this->classifyLoan($loan);
             $counted = false;
-            foreach ($buckets as $sectionKey => $bucketKey) {
-                if ($bucketKey === null || ! $this->bucketInWindow($loan, $sectionKey, $bucketKey, $window)) {
-                    continue;
-                }
-                $acc[$sectionKey][$bucketKey]['count']++;
-                $acc[$sectionKey][$bucketKey]['amount'] += $this->bucketAmount($loan, $sectionKey, $bucketKey, $window);
-                $counted = true;
+            foreach ($this->classifyLoan($loan, $window) as $sectionKey => $bucketKeys) {
+                foreach ($bucketKeys as $bucketKey) {
+                    if (! $this->bucketInWindow($loan, $sectionKey, $bucketKey, $window)) {
+                        continue;
+                    }
+                    $acc[$sectionKey][$bucketKey]['count']++;
+                    $acc[$sectionKey][$bucketKey]['amount'] += $this->bucketAmount($loan, $sectionKey, $bucketKey, $window);
+                    $counted = true;
 
-                // An "Awaiting OTC" loan only contributes its PENDING money to that tile;
-                // its already-settled tranches (e.g. a settled NEFT) are disbursed-and-settled,
-                // so fold that amount into Partially Completed to keep Total Disbursed = all money.
-                if ($sectionKey === 'disbursement' && $bucketKey === 'entry') {
-                    $acc['disbursement']['entry_settled']['amount'] += $this->windowedTrancheAmount($loan, $window, settled: true);
+                    // An "Awaiting OTC" loan only contributes its PENDING money to that tile;
+                    // its already-settled tranches (e.g. a settled NEFT) are disbursed-and-settled,
+                    // so fold that amount into Partially Completed to keep Total Disbursed = all money.
+                    if (! $pipeline && $sectionKey === 'disbursement' && $bucketKey === 'entry') {
+                        $acc['disbursement']['entry_settled']['amount'] += $this->windowedTrancheAmount($loan, $window, settled: true);
+                    }
                 }
             }
             // Block total = distinct loans that appear in ≥1 in-window bucket.
@@ -421,10 +498,12 @@ class LoanPipelineBreakdownService
 
         // Derived "Total Disbursed" tile = Entry (OTC pending) + Partially Completed
         // (OTC settled) + OTC Clearance — all disjoint, so no double count.
-        $acc['disbursement']['total'] = [
-            'count' => $acc['disbursement']['entry']['count'] + $acc['disbursement']['entry_settled']['count'] + $acc['disbursement']['otc']['count'],
-            'amount' => $acc['disbursement']['entry']['amount'] + $acc['disbursement']['entry_settled']['amount'] + $acc['disbursement']['otc']['amount'],
-        ];
+        if (! $pipeline) {
+            $acc['disbursement']['total'] = [
+                'count' => $acc['disbursement']['entry']['count'] + $acc['disbursement']['entry_settled']['count'] + $acc['disbursement']['otc']['count'],
+                'amount' => $acc['disbursement']['entry']['amount'] + $acc['disbursement']['entry_settled']['amount'] + $acc['disbursement']['otc']['amount'],
+            ];
+        }
 
         $sections = [];
         foreach ($defs as $sectionKey => $section) {
@@ -434,9 +513,9 @@ class LoanPipelineBreakdownService
             foreach ($section['buckets'] as $bucketKey => $bucketLabel) {
                 $c = $acc[$sectionKey][$bucketKey]['count'];
                 $a = $acc[$sectionKey][$bucketKey]['amount'];
-                // 'total' is a derived summary (Entry+OTC) — render it, but don't let it
-                // double-count into the section subtotal.
-                $derived = $bucketKey === 'total';
+                // 'total' / 'disbursed' are summary tiles — render them, but don't let
+                // them double-count into the section subtotal.
+                $derived = in_array($bucketKey, ['total', 'disbursed'], true);
                 if (! $derived) {
                     $subCount += $c;
                     $subAmount += $a;
@@ -463,11 +542,14 @@ class LoanPipelineBreakdownService
                     ], fn ($v) => $v !== null && $v !== '')),
                 ];
             }
+            // Pipeline-view Disbursement tiles overlap (a loan can be disbursed this
+            // month AND awaiting OTC), so a subtotal would double count → hidden (null).
+            $hideSubtotal = $pipeline && $sectionKey === 'disbursement';
             $sections[] = [
                 'key' => $sectionKey,
                 'label' => $section['label'],
-                'subtotalCount' => $subCount,
-                'subtotalAmount' => $subAmount,
+                'subtotalCount' => $hideSubtotal ? null : $subCount,
+                'subtotalAmount' => $hideSubtotal ? null : $subAmount,
                 'buckets' => $tiles,
             ];
         }
@@ -482,11 +564,14 @@ class LoanPipelineBreakdownService
     }
 
     /**
-     * Classify one loan into (at most) one bucket per section, by precedence.
+     * Classify one loan per section, by precedence. Every section yields at most one
+     * bucket, except the Pipeline-view Disbursement section where a loan can sit in
+     * several (overlapping) tiles.
      *
-     * @return array<string,?string> section-key → bucket-key|null
+     * @param  array{period:string,from:?string,to:?string,label:string}  $window
+     * @return array<string,array<int,string>> section-key → bucket-keys
      */
-    private function classifyLoan(LoanDetail $loan): array
+    private function classifyLoan(LoanDetail $loan, array $window): array
     {
         $assign = [];
         foreach ($loan->stageAssignments as $a) {
@@ -500,13 +585,54 @@ class LoanPipelineBreakdownService
         $activeQueryKeys = $loan->stageQueries->pluck('stage_key')->unique()->all();
         $hasQuery = fn (string $key) => in_array($key, $activeQueryKeys, true);
         $currentStage = (string) $loan->current_stage;
+        $parked = $this->parkedSections($loan, $assign, $currentStage);
+        $one = fn (?string $bucket) => $bucket === null ? [] : [$bucket];
+        $pipeline = $this->isPipeline($window);
 
         return [
-            'sanction' => $this->classifySanction($loan, $assign, $hasQuery, $currentStage),
-            'technical' => $this->classifyStageStatus($assign, 'technical_valuation', $hasQuery, $currentStage),
-            'legal' => $this->classifyStageStatus($assign, 'legal_verification', $hasQuery, $currentStage),
-            'disbursement' => $this->classifyDisbursement($loan, $assign),
+            'sanction' => $one($this->classifySanction($loan, $assign, $hasQuery, $currentStage, $parked)),
+            'technical' => $one($this->classifyStageStatus($loan, $assign, 'technical_valuation', 'technical', $hasQuery, $currentStage, $parked, $pipeline)),
+            'legal' => $one($this->classifyStageStatus($loan, $assign, 'legal_verification', 'legal', $hasQuery, $currentStage, $parked, $pipeline)),
+            'disbursement' => $pipeline
+                ? $this->classifyPipelineDisbursement($loan, $assign)
+                : $one($this->classifyDisbursement($loan, $assign)),
         ];
+    }
+
+    /**
+     * Which section(s) an on-hold / rejected loan's Hold / Rejected tile belongs to.
+     * A rejection carries its stage (`rejected_stage`). A hold stores no stage, so it
+     * is attributed to Technical / Legal while that stage is still open (pending or
+     * in progress) during parallel processing — both, when both are open — and to
+     * Sanction otherwise (held at any other stage). Empty for any other status.
+     *
+     * @param  array<string,string>  $assign
+     * @return array<int,string>
+     */
+    private function parkedSections(LoanDetail $loan, array $assign, string $currentStage): array
+    {
+        if ($loan->status === 'rejected') {
+            return [match ($loan->rejected_stage) {
+                'technical_valuation' => 'technical',
+                'legal_verification' => 'legal',
+                default => 'sanction',
+            }];
+        }
+
+        if ($loan->status === 'on_hold') {
+            $sections = [];
+            if ($currentStage === 'parallel_processing') {
+                foreach (['technical_valuation' => 'technical', 'legal_verification' => 'legal'] as $stageKey => $section) {
+                    if (in_array($assign[$stageKey] ?? null, ['pending', 'in_progress'], true)) {
+                        $sections[] = $section;
+                    }
+                }
+            }
+
+            return $sections ?: ['sanction'];
+        }
+
+        return [];
     }
 
     /**
@@ -516,9 +642,14 @@ class LoanPipelineBreakdownService
      * legal) while `current_stage === 'parallel_processing'`; before that the pending row
      * is just a placeholder and must not be counted.
      *
+     * Withdrawn = every cancelled loan. Rejected / Hold = only when attributed to
+     * Sanction (see parkedSections); a loan held or rejected at Technical / Legal is
+     * left out of this section entirely (it does not fall back to SIP).
+     *
      * @param  array<string,string>  $assign
+     * @param  array<int,string>  $parked
      */
-    private function classifySanction(LoanDetail $loan, array $assign, callable $hasQuery, string $currentStage): ?string
+    private function classifySanction(LoanDetail $loan, array $assign, callable $hasQuery, string $currentStage, array $parked): ?string
     {
         $sanction = $assign['sanction_decision'] ?? null;
 
@@ -526,11 +657,15 @@ class LoanPipelineBreakdownService
         if ($loan->status === 'cancelled') {
             return 'withdrawn';
         }
-        if ($sanction === 'rejected' || $loan->status === 'rejected') {
-            return 'rejected';
+        if (in_array($loan->status, ['rejected', 'on_hold'], true)) {
+            if (! in_array('sanction', $parked, true)) {
+                return null;
+            }
+
+            return $loan->status === 'rejected' ? 'rejected' : 'hold';
         }
-        if ($loan->status === 'on_hold') {
-            return 'hold';
+        if ($sanction === 'rejected') {
+            return 'rejected';
         }
         if ($hasQuery('sanction_decision')) {
             return 'query';
@@ -550,21 +685,36 @@ class LoanPipelineBreakdownService
     }
 
     /**
-     * Technical / Legal share identical logic on their own stage_key.
+     * Technical / Legal share identical logic on their own stage_key. An on-hold,
+     * cancelled or rejected loan never counts as Not Initiated / Under Process / Query:
+     * it shows as Completed (the stage really is done), as this stage's Hold / Rejected
+     * when attributed here (see parkedSections), or not at all.
+     *
+     * Pipeline view: "Completed" means done here but not yet disbursed — a loan that is
+     * completed, partially disbursed / completed, or has any tranche (incl. OTC cleared)
+     * has moved past this stage and is left out.
      *
      * @param  array<string,string>  $assign
+     * @param  array<int,string>  $parked
      */
-    private function classifyStageStatus(array $assign, string $stageKey, callable $hasQuery, string $currentStage): ?string
+    private function classifyStageStatus(LoanDetail $loan, array $assign, string $stageKey, string $section, callable $hasQuery, string $currentStage, array $parked, bool $pipeline = false): ?string
     {
         $status = $assign[$stageKey] ?? null;
         if ($status === null) {
             return null; // no assignment row at all
         }
+        if ($status === 'completed') {
+            return $pipeline && $this->hasMovedToDisbursement($loan) ? null : 'completed';
+        }
+        if (in_array($loan->status, self::PARKED_STATUSES, true)) {
+            if (! in_array($section, $parked, true)) {
+                return null;
+            }
+
+            return $loan->status === 'rejected' ? 'rejected' : 'hold';
+        }
         if ($status === 'rejected') {
             return 'rejected';
-        }
-        if ($status === 'completed') {
-            return 'completed';
         }
         if ($hasQuery($stageKey)) {
             return 'query';
@@ -596,23 +746,68 @@ class LoanPipelineBreakdownService
 
             return $allSettled ? 'entry_settled' : 'entry';
         }
-        // Docket is a sequential stage AFTER parallel processing. Its pending row is a
-        // pre-created placeholder (loan hasn't reached docket) — only `in_progress`
-        // means the loan is actually sitting at docket ("spill").
-        $docket = $assign['docket'] ?? null;
-        if ($docket === 'completed') {
-            return 'logged_in';
-        }
-        if ($docket === 'in_progress') {
-            return 'spill';
+
+        return $this->docketBucket($assign);
+    }
+
+    /**
+     * Pipeline-view Disbursement tiles (overlapping): Spill / Logged In for loans with
+     * no tranche yet; for disbursed loans "disbursed" (a tranche disbursed in the
+     * window), "entry" (Awaiting OTC — a cheque still pending), "otc_cleared" (a
+     * settled tranche in the window) and "balance" (partially disbursed loans).
+     * The windows themselves are applied in bucketInWindow().
+     *
+     * @param  array<string,string>  $assign
+     * @return array<int,string>
+     */
+    private function classifyPipelineDisbursement(LoanDetail $loan, array $assign): array
+    {
+        $entries = $loan->disbursementEntries;
+        if ($entries->isEmpty()) {
+            $bucket = $loan->status === 'completed' ? null : $this->docketBucket($assign);
+
+            return $bucket === null ? [] : [$bucket];
         }
 
-        return null;
+        $buckets = ['disbursed'];
+        if ($entries->contains(fn ($e) => ! $e->isOtcSettled())) {
+            $buckets[] = 'entry';
+        }
+        if ($entries->contains(fn ($e) => $e->isOtcSettled())) {
+            $buckets[] = 'otc_cleared';
+        }
+        if (in_array($loan->status, [LoanDetail::STATUS_PARTIAL_DISBURSED, LoanDetail::STATUS_PARTIAL_COMPLETED], true)) {
+            $buckets[] = 'balance';
+        }
+
+        return $buckets;
+    }
+
+    /**
+     * Docket is a sequential stage AFTER parallel processing. Its pending row is a
+     * pre-created placeholder (loan hasn't reached docket) — only `in_progress`
+     * means the loan is actually sitting at docket ("spill").
+     *
+     * @param  array<string,string>  $assign
+     */
+    private function docketBucket(array $assign): ?string
+    {
+        return match ($assign['docket'] ?? null) {
+            'completed' => 'logged_in',
+            'in_progress' => 'spill',
+            default => null,
+        };
     }
 
     private function isDisbursed(LoanDetail $loan): bool
     {
         return $loan->disbursementEntries->isNotEmpty();
+    }
+
+    /** Completed / partially disbursed / partially completed, or any tranche disbursed (covers OTC cleared). */
+    private function hasMovedToDisbursement(LoanDetail $loan): bool
+    {
+        return in_array($loan->status, self::POST_DISBURSEMENT_STATUSES, true) || $this->isDisbursed($loan);
     }
 
     /**
@@ -658,6 +853,22 @@ class LoanPipelineBreakdownService
      */
     private function bucketAmount(LoanDetail $loan, string $section, string $bucket, array $window): int
     {
+        if ($section === 'disbursement' && $this->isPipeline($window)) {
+            $tileWindow = $this->bucketWindow($section, $bucket, $window);
+
+            return match ($bucket) {
+                // Gross (PF + admin on the first tranche), dated by disbursement_date.
+                'disbursed' => $this->trancheSum($loan, fn ($e) => $this->dateInWindow($e->disbursement_date, $tileWindow)),
+                // Still-pending cheque money, any date.
+                'entry' => $this->trancheSum($loan, fn ($e) => ! $e->isOtcSettled()),
+                // Settled tranches (cleared cheques + fund transfers) settled in the window.
+                'otc_cleared' => $this->trancheSum($loan, fn ($e) => $e->isOtcSettled() && $this->dateInWindow($e->transactionDate(), $tileWindow)),
+                'balance' => $this->balanceToDisburse($loan),
+                'spill', 'logged_in' => (int) ($loan->sanctioned_amount ?: $loan->loan_amount ?: 0),
+                default => 0,
+            };
+        }
+
         if ($section === 'disbursement') {
             return match ($bucket) {
                 // Awaiting OTC shows only the still-PENDING (unsettled) money; its settled
@@ -676,6 +887,42 @@ class LoanPipelineBreakdownService
         return (int) ($loan->loan_amount ?? 0);
     }
 
+    /**
+     * Σ of the tranches accepted by $include, gross: the loan's one-time PF + admin
+     * ride its FIRST tranche (earliest settlement date, tie id) — same basis as the
+     * Management report — and count only when that tranche is included.
+     */
+    private function trancheSum(LoanDetail $loan, callable $include): int
+    {
+        $addon = (int) ($loan->disbursement?->pf_amount ?? 0) + (int) ($loan->disbursement?->admin_charges ?? 0);
+        $firstId = $loan->disbursementEntries
+            ->sortBy(fn ($e) => (optional($e->transactionDate())->format('Ymd') ?? '00000000').str_pad((string) $e->id, 12, '0', STR_PAD_LEFT))
+            ->first()?->id;
+
+        return (int) $loan->disbursementEntries
+            ->filter(fn ($e) => $include($e))
+            ->sum(fn ($e) => (int) $e->amount + ($e->id === $firstId ? $addon : 0));
+    }
+
+    /**
+     * Sanctioned target − gross disbursed so far (tranches + PF + admin — the measure
+     * DisbursementService uses to decide a loan is fully disbursed), never negative.
+     */
+    private function balanceToDisburse(LoanDetail $loan): int
+    {
+        $target = app(DisbursementService::class)->disbursementTarget($loan);
+
+        return max(0, $target - $this->trancheSum($loan, fn () => true));
+    }
+
+    /**
+     * @param  array{period:string,from:?string,to:?string,label:string}  $window
+     */
+    private function dateInWindow(mixed $date, array $window): bool
+    {
+        return $date !== null && $this->inWindow(CarbonImmutable::parse($date), $window);
+    }
+
     // ── per-bucket date gating ───────────────────────────────────────────────
 
     /**
@@ -686,6 +933,18 @@ class LoanPipelineBreakdownService
      */
     private function bucketInWindow(LoanDetail $loan, string $section, string $bucket, array $window): bool
     {
+        if ($this->isPipeline($window)) {
+            $tileWindow = $this->bucketWindow($section, $bucket, $window);
+
+            return match ($section.'.'.$bucket) {
+                'disbursement.disbursed' => $loan->disbursementEntries->contains(fn ($e) => $this->dateInWindow($e->disbursement_date, $tileWindow)),
+                'disbursement.otc_cleared' => $loan->disbursementEntries->contains(fn ($e) => $e->isOtcSettled() && $this->dateInWindow($e->transactionDate(), $tileWindow)),
+                // Awaiting OTC / Balance to Disburse are "as of now" — no date gate.
+                'disbursement.entry', 'disbursement.balance' => true,
+                default => $this->inWindow($this->bucketDate($loan, $section, $bucket), $tileWindow),
+            };
+        }
+
         // The disbursed-money buckets (and the derived Total) are dated per-tranche:
         // include iff ≥1 tranche in window (so they reconcile with the report's "Disbursed").
         if ($section === 'disbursement' && in_array($bucket, ['entry', 'entry_settled', 'otc', 'total'], true)) {
@@ -715,10 +974,13 @@ class LoanPipelineBreakdownService
             'sanction.hold', 'sanction.withdrawn' => $statusChanged,
             'sanction.rejected' => $rejectedAt ?? $completed('sanction_decision'),
             'technical.under_process' => $started('technical_valuation'),
-            'technical.completed', 'technical.rejected' => $completed('technical_valuation'),
+            'technical.completed' => $completed('technical_valuation'),
+            'technical.rejected' => $rejectedAt ?? $completed('technical_valuation'),
+            'technical.hold', 'legal.hold' => $statusChanged,
             'technical.query' => $queryDate('technical_valuation'),
             'legal.under_process' => $started('legal_verification'),
-            'legal.completed', 'legal.rejected' => $completed('legal_verification'),
+            'legal.completed' => $completed('legal_verification'),
+            'legal.rejected' => $rejectedAt ?? $completed('legal_verification'),
             'legal.query' => $queryDate('legal_verification'),
             'disbursement.spill' => $started('docket'),
             'disbursement.logged_in' => $completed('docket'),
@@ -803,8 +1065,29 @@ class LoanPipelineBreakdownService
      *
      * @return array<string,array{label:string,buckets:array<string,string>}>
      */
-    private function sectionDefs(): array
+    private function sectionDefs(bool $pipeline = false): array
     {
+        $disbursement = $pipeline
+            ? [
+                'spill' => 'Spill (docket pending)',
+                'logged_in' => 'Logged In',
+                // Summary tile (overlaps the others) — tranches disbursed this month.
+                'disbursed' => 'Disbursement',
+                'entry' => 'Awaiting OTC Clearance',
+                'otc_cleared' => 'OTC Cleared',
+                'balance' => 'Balance to Disburse',
+            ]
+            : [
+                'spill' => 'Spill (docket pending)',
+                'logged_in' => 'Logged In',
+                'entry' => 'Awaiting OTC Clearance',
+                'entry_settled' => 'Partially Completed',
+                'otc' => 'OTC Cleared',
+                // Derived summary tile = Entry + Partially Completed + OTC (all disbursed
+                // money in window). Excluded from the subtotal; reconciles with the report.
+                'total' => 'Total Disbursed',
+            ];
+
         return [
             'sanction' => [
                 'label' => 'Sanction cases',
@@ -824,6 +1107,7 @@ class LoanPipelineBreakdownService
                     'under_process' => 'Under Process',
                     'completed' => 'Completed',
                     'query' => 'Query',
+                    'hold' => 'Hold',
                     'rejected' => 'Rejected',
                 ],
             ],
@@ -834,21 +1118,13 @@ class LoanPipelineBreakdownService
                     'under_process' => 'Under Process',
                     'completed' => 'Completed',
                     'query' => 'Query',
+                    'hold' => 'Hold',
                     'rejected' => 'Rejected',
                 ],
             ],
             'disbursement' => [
                 'label' => 'Disbursement',
-                'buckets' => [
-                    'spill' => 'Spill (docket pending)',
-                    'logged_in' => 'Logged In',
-                    'entry' => 'Awaiting OTC Clearance',
-                    'entry_settled' => 'Partially Completed',
-                    'otc' => 'OTC Cleared',
-                    // Derived summary tile = Entry + Partially Completed + OTC (all disbursed
-                    // money in window). Excluded from the subtotal; reconciles with the report.
-                    'total' => 'Total Disbursed',
-                ],
+                'buckets' => $disbursement,
             ],
         ];
     }

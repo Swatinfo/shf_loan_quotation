@@ -15,6 +15,7 @@ use App\Models\StageAssignment;
 use App\Models\User;
 use App\Models\UserPermission;
 use App\Models\Zone;
+use App\Services\LoanStageService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -24,8 +25,9 @@ use Tests\TestCase;
 /**
  * Docket-date override — permission-gated (edit_docket_date) within the user's
  * hierarchy scope (Branch Head: own branches, Zonal Head: zone, Regional Head:
- * region, BDH / MD / admin: all), only after the Sanction stage completes, with
- * a mandatory reason logged old → new.
+ * region, BDH / MD / admin: all), only once a docket date has been entered
+ * (App Number date/offset or expected_docket_date), with a mandatory reason
+ * logged old → new.
  */
 class LoanDocketDateUpdateTest extends TestCase
 {
@@ -71,7 +73,7 @@ class LoanDocketDateUpdateTest extends TestCase
         Cache::flush();
     }
 
-    private function makeLoan(User $advisor, string $sanctionStatus = 'completed', ?Branch $branch = null, bool $attachAdvisor = true): LoanDetail
+    private function makeLoan(User $advisor, string $sanctionStatus = 'completed', ?Branch $branch = null, bool $attachAdvisor = true, ?string $expectedDocketDate = '2026-08-01'): LoanDetail
     {
         $bank = Bank::create(['name' => 'Bank-'.uniqid(), 'is_active' => true]);
         $branch ??= Branch::create(['name' => 'Branch-'.uniqid(), 'is_active' => true]);
@@ -93,7 +95,7 @@ class LoanDocketDateUpdateTest extends TestCase
             'product_id' => $product->id,
             'created_by' => $advisor->id,
             'assigned_advisor' => $advisor->id,
-            'expected_docket_date' => '2026-08-01',
+            'expected_docket_date' => $expectedDocketDate,
         ]);
 
         StageAssignment::create([
@@ -211,26 +213,125 @@ class LoanDocketDateUpdateTest extends TestCase
             ->assertJsonValidationErrors('docket_date');
     }
 
-    public function test_cannot_change_before_sanction_complete(): void
+    private function addAppNumberStage(LoanDetail $loan, User $advisor, array $notes, string $status = 'completed'): void
+    {
+        StageAssignment::create([
+            'loan_id' => $loan->id,
+            'stage_key' => 'app_number',
+            'assigned_to' => $advisor->id,
+            'status' => $status,
+            'notes' => json_encode($notes),
+        ]);
+    }
+
+    private function assertDocketUpdateAborts422(User $actor, LoanDetail $loan): void
     {
         // Call the controller directly so the edit_docket_date route middleware
-        // isn't what stops us — we're asserting the sanction-gate (422).
-        $advisor = $this->makeUser('branch_manager');
-        $this->grant($advisor, 'edit_docket_date');
-        $loan = $this->makeLoan($advisor, sanctionStatus: 'in_progress');
-
-        $this->actingAs($advisor);
-        $controller = app(LoanController::class);
-        $request = Request::create('', 'POST', ['docket_date' => '15/09/2026', 'reason' => 'valid reason text']);
+        // isn't what stops us — we're asserting the "date entered" gate (422).
+        $this->actingAs($actor);
+        $request = Request::create('', 'POST', ['docket_date' => now()->addMonth()->format('d/m/Y'), 'reason' => 'valid reason text']);
 
         try {
-            $controller->updateDocketDate($request, $loan);
+            app(LoanController::class)->updateDocketDate($request, $loan);
             $this->fail('Expected a 422 HttpException.');
         } catch (HttpException $e) {
             $this->assertSame(422, $e->getStatusCode());
         }
+    }
 
-        $this->assertSame('2026-08-01', $loan->fresh()->expected_docket_date->toDateString());
+    public function test_cannot_change_when_no_docket_date_entered(): void
+    {
+        $advisor = $this->makeUser('branch_manager');
+        $this->grant($advisor, 'edit_docket_date');
+        $loan = $this->makeLoan($advisor, sanctionStatus: 'in_progress', expectedDocketDate: null);
+
+        $this->assertFalse($loan->hasDocketDateEntered());
+        $this->assertDocketUpdateAborts422($advisor, $loan);
+        $this->assertNull($loan->fresh()->expected_docket_date);
+    }
+
+    public function test_app_number_docket_date_does_not_count_until_app_number_is_completed(): void
+    {
+        $advisor = $this->makeUser('branch_manager');
+        $this->grant($advisor, 'edit_docket_date');
+        $loan = $this->makeLoan($advisor, sanctionStatus: 'pending', expectedDocketDate: null);
+        $this->addAppNumberStage($loan, $advisor, ['docket_days_offset' => '0', 'custom_docket_date' => '15/12/2026'], 'in_progress');
+
+        $this->assertFalse($loan->hasDocketDateEntered());
+        $this->assertDocketUpdateAborts422($advisor, $loan);
+    }
+
+    public function test_can_change_before_sanction_when_app_number_custom_date_is_entered(): void
+    {
+        $advisor = $this->makeUser('branch_manager');
+        $this->grant($advisor, 'view_loans');
+        $this->grant($advisor, 'edit_docket_date');
+        $loan = $this->makeLoan($advisor, sanctionStatus: 'pending', expectedDocketDate: null);
+        $this->addAppNumberStage($loan, $advisor, ['docket_days_offset' => '0', 'custom_docket_date' => '15/12/2026']);
+
+        $this->assertTrue($loan->hasDocketDateEntered());
+        $this->assertSame('15/12/2026', $loan->currentDocketDateInput());
+
+        $future = now()->addMonths(2)->startOfDay();
+        $this->actingAs($advisor)
+            ->postJson(route('loans.docket-date.update', $loan), [
+                'docket_date' => $future->format('d/m/Y'),
+                'reason' => 'Bank moved the docket before sanction',
+            ])
+            ->assertOk()
+            ->assertJson(['success' => true]);
+
+        $this->assertSame($future->toDateString(), $loan->fresh()->expected_docket_date->toDateString());
+        $this->assertSame($future->format('d/m/Y'), $loan->fresh()->currentDocketDateInput());
+    }
+
+    public function test_can_change_before_sanction_when_app_number_offset_is_entered(): void
+    {
+        $advisor = $this->makeUser('branch_manager');
+        $this->grant($advisor, 'view_loans');
+        $this->grant($advisor, 'edit_docket_date');
+        $loan = $this->makeLoan($advisor, sanctionStatus: 'pending', expectedDocketDate: null);
+        $this->addAppNumberStage($loan, $advisor, ['docket_days_offset' => '15']);
+
+        $this->assertTrue($loan->hasDocketDateEntered());
+        $this->assertNull($loan->currentDocketDateInput()); // no concrete date until sanction
+
+        $this->actingAs($advisor)
+            ->postJson(route('loans.docket-date.update', $loan), [
+                'docket_date' => now()->addMonth()->format('d/m/Y'),
+                'reason' => 'Fixing a concrete docket date early',
+            ])
+            ->assertOk();
+
+        $this->assertNotNull($loan->fresh()->expected_docket_date);
+    }
+
+    public function test_sanction_completion_keeps_an_earlier_override(): void
+    {
+        $advisor = $this->makeUser('branch_manager');
+        $loan = $this->makeLoan($advisor, sanctionStatus: 'pending', expectedDocketDate: '2026-12-20');
+        $this->addAppNumberStage($loan, $advisor, ['docket_days_offset' => '0', 'custom_docket_date' => '15/12/2026']);
+
+        $this->completeSanction($loan);
+
+        $this->assertSame('2026-12-20', $loan->fresh()->expected_docket_date->toDateString());
+    }
+
+    public function test_sanction_completion_still_computes_the_date_when_none_exists(): void
+    {
+        $advisor = $this->makeUser('branch_manager');
+        $loan = $this->makeLoan($advisor, sanctionStatus: 'pending', expectedDocketDate: null);
+        $this->addAppNumberStage($loan, $advisor, ['docket_days_offset' => '0', 'custom_docket_date' => '15/12/2026']);
+
+        $this->completeSanction($loan);
+
+        $this->assertSame('2026-12-15', $loan->fresh()->expected_docket_date->toDateString());
+    }
+
+    private function completeSanction(LoanDetail $loan): void
+    {
+        $method = new \ReflectionMethod(LoanStageService::class, 'handleStageCompletion');
+        $method->invoke(app(LoanStageService::class), $loan, 'sanction');
     }
 
     public function test_user_without_permission_is_forbidden(): void

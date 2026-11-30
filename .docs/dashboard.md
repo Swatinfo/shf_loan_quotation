@@ -186,7 +186,7 @@ carries no count badge.
   for `view_all_loans`, team-branch users for `view_team_loans`) narrows to one user's own data. Scope
   and selected-user are re-authorised server-side — a forged `scope`/`user_id` is
   silently downgraded, never leaked.
-- **Filters**: date window — **Current Month** (default) / Last Month / Current Quarter /
+- **Filters**: date window — **Pipeline view** (default, per-tile windows — see below) / Current Month / Last Month / Current Quarter /
   Current Half Year / All time / **Custom** (start + end date via the shared datepicker,
   applied by an **Apply** button). Calendar periods (not rolling days), matching the
   Management report. The active range is shown in the card header.
@@ -216,6 +216,10 @@ carries no count badge.
   "All" (so nothing narrows the exact set), and shows a labelled "Filtered from
   dashboard — Section · Bucket · date-range · scope … Clear" banner. Adding any list
   filter narrows *within* the bucket; Clear drops the deep-link.
+- **2026-11-21 changes** (see `services-reference.md`):
+  - **My data** = loans where the user is the loan's **DME** (`dme_user_id`), whatever the role; a picked user's "Selected" block = that user's DME loans. Connectors keep the quotation rule.
+  - **Hold / Rejected by stage**: a rejection is filed under the stage in `rejected_stage`; a hold goes to **Technical / Legal → Hold** (new tile) while that stage is still open during parallel processing, otherwise to **Sanction → Hold**. All cancelled loans → **Sanction → Withdrawn**. Technical / Legal Not Initiated / Under Process / Query never include on-hold, cancelled or rejected loans (Completed still does). Applies to every period.
+  - **Pipeline view** (`pipeline`) — first option and default. Active tiles all time; Hold / Rejected / Withdrawn from the previous month's 1st to today; Disbursement section tiles: Spill + Logged In (all time), **Disbursement** (tranches by `disbursement_date` this month, gross), Awaiting OTC Clearance (all pending cheques), **OTC Cleared** (tranches settled this month, completed + partial loans), **Balance to Disburse** (partial loans: sanctioned target − gross disbursed). Those tiles overlap, so the Disbursement subtotal is hidden (`null`). Header shows each window. Technical / Legal **Completed** in this view leaves out loans already past disbursement (status completed / partially disbursed / partially completed, or any tranche incl. OTC cleared) — it shows only stages done on loans not yet disbursed.
 - Covered by `tests/Feature/StageBreakdownTest.php`.
 
 ## Implementation notes

@@ -160,7 +160,7 @@ Read `app_number` stage notes for:
 - `custom_docket_date` — explicit override
 - `docket_days_offset` — days from sanction date
 
-Write `loan.expected_docket_date` accordingly.
+Write `loan.expected_docket_date` accordingly — **only when it is still null**: an `edit_docket_date` override can be saved as soon as the docket date is entered on the completed `app_number` stage (`LoanDetail::hasDocketDateEntered()`), and Sanction completion must not overwrite it. A reset to sanction or earlier clears the column.
 
 ### `disbursement`
 

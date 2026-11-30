@@ -466,18 +466,16 @@ class LoanController extends Controller
             ? User::selectable()->with('roles')->orderBy('name')->get()
             : collect();
 
-        // Docket-date override UI: only after the Sanction stage is complete
-        // (when expected_docket_date is first computed) and only for holders of
-        // the edit_docket_date permission whose team scope covers the loan's branch.
-        $sanctionDone = $loan->stageAssignments()
-            ->where('stage_key', 'sanction')
-            ->where('status', 'completed')
-            ->exists();
+        // Docket-date override UI: only once a docket date has been entered
+        // (App Number stage completed with a date/offset, or expected_docket_date
+        // already set) and only for holders of the edit_docket_date permission
+        // whose team scope covers the loan's branch.
+        $docketDateEntered = $loan->hasDocketDateEntered();
         $canEditDocketDate = auth()->user()->canEditLoanDocketDate($loan);
 
         $template = 'newtheme.loans.show';
 
-        return view($template, compact('loan', 'stages', 'appNumberDone', 'canChangeDme', 'dmeUsers', 'canChangePayoutUser', 'payoutUsers', 'canFinalizePayout', 'sanctionDone', 'canEditDocketDate') + ['pageKey' => 'loans']);
+        return view($template, compact('loan', 'stages', 'appNumberDone', 'canChangeDme', 'dmeUsers', 'canChangePayoutUser', 'payoutUsers', 'canFinalizePayout', 'docketDateEntered', 'canEditDocketDate') + ['pageKey' => 'loans']);
     }
 
     /**
@@ -572,9 +570,10 @@ class LoanController extends Controller
     /**
      * Override the loan's expected docket date. Gated by the edit_docket_date
      * permission (route middleware) within the user's team branches, and only
-     * allowed once the Sanction stage is complete — at which point the date has
-     * first been computed. A mandatory reason is captured, and the old → new
-     * change is written to the activity log.
+     * allowed once a docket date has been entered (App Number stage completed
+     * with a docket date/offset, or expected_docket_date already set). An
+     * override saved before Sanction is kept when Sanction completes. A mandatory
+     * reason is captured, and the old → new change is written to the activity log.
      */
     public function updateDocketDate(Request $request, LoanDetail $loan): JsonResponse
     {
@@ -584,11 +583,7 @@ class LoanController extends Controller
 
         abort_if($loan->status === 'completed', 422, 'The docket date cannot be changed for a completed loan.');
 
-        $sanctionDone = $loan->stageAssignments()
-            ->where('stage_key', 'sanction')
-            ->where('status', 'completed')
-            ->exists();
-        abort_unless($sanctionDone, 422, 'The docket date can only be changed after the Sanction stage is complete.');
+        abort_unless($loan->hasDocketDateEntered(), 422, 'No docket date has been entered for this loan yet.');
 
         $validated = $request->validate([
             'docket_date' => [

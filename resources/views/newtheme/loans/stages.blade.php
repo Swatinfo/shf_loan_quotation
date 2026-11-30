@@ -195,17 +195,17 @@
                     </svg>
                     Transfers
                 </a>
-                @if ($sanctionDone && $canEditDocketDate && $loan->status !== 'completed')
+                @if ($docketDateEntered && $canEditDocketDate && $loan->status !== 'completed')
                     <button type="button" class="btn" data-docket-change-btn
                         data-url="{{ route('loans.docket-date.update', $loan) }}"
-                        data-current="{{ $loan->expected_docket_date?->format('d/m/Y') }}">
+                        data-current="{{ $loan->currentDocketDateInput() }}">
                         <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                             stroke-linecap="round" stroke-linejoin="round">
                             <path
                                 d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                         </svg>
                         Docket
-                        Date{{ $loan->expected_docket_date ? ': ' . $loan->expected_docket_date->format('d M Y') : '' }}
+                        Date{{ $loan->currentDocketDateInput() ? ': ' . \Carbon\Carbon::createFromFormat('d/m/Y', $loan->currentDocketDateInput())->format('d M Y') : '' }}
                     </button>
                 @endif
                 @if ($canResetStages)
@@ -316,7 +316,7 @@
         </script>
     @endif
 
-    @if ($sanctionDone && $canEditDocketDate && $loan->status !== 'completed')
+    @if ($docketDateEntered && $canEditDocketDate && $loan->status !== 'completed')
         @include('newtheme.loans._docket-date-modal')
     @endif
 @endpush

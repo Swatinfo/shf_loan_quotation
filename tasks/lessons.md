@@ -698,3 +698,7 @@ NOT affected (served with the HTML); only separate `.css`/`.js` files are. (2026
 - Bank-statement product names never match ours exactly (our codes are like `ICICI-HL`; the bank writes `HL`). Product is a CHECK, never a match key — match stays identifier-only; unknown names are fixed by adding a per-product **bank alias**, not by fuzzy matching.
 - The "exists in DB" lookup (`dbIdentifierIndex`) must be bank-wide, not limited to the selected products — otherwise a loan logged under the wrong product shows as "Not in DB at all".
 - The app's activity table is `activity_log` (Spatie), column `description` = the action — not `activity_logs.action`.
+
+- **2026-11-21 Docket-date override before Sanction**: `expected_docket_date` is computed by `LoanStageService::handleStageCompletion('sanction')`. Once the override is allowed earlier (gate = `LoanDetail::hasDocketDateEntered()`), that hook must skip when the column is already set — otherwise Sanction completion silently replaces the user's override. Read the column via `$loan->fresh()` there (the passed model can be stale).
+
+- **2026-11-21 Stage breakdown — rejection marks every open stage `rejected`**: `rejectLoan` sets all in-progress assignments to `rejected`, so a Sanction rejection also showed under Technical/Legal "Rejected" (15 loans live). Attribute rejections by `loan_details.rejected_stage`, never by stage status alone. Holds/cancels store no stage — attribute holds by which parallel sub-stage is still open.

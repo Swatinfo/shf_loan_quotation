@@ -133,7 +133,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/loans/{loan}/payout-user', [LoanController::class, 'updatePayoutUser'])
             ->middleware('permission:change_payout_user')->name('loans.payout-user.update');
         // Docket-date override — gated by the edit_docket_date permission. Available
-        // only once the sanction stage is complete (enforced in the controller).
+        // only once a docket date has been entered (enforced in the controller).
         Route::post('/loans/{loan}/docket-date', [LoanController::class, 'updateDocketDate'])
             ->middleware('permission:edit_docket_date')->name('loans.docket-date.update');
     });

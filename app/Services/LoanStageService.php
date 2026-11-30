@@ -668,8 +668,10 @@ class LoanStageService
             app(DisbursementService::class)->syncDisbursementState($loan->refresh());
         }
 
-        // When sanction completes, calculate expected docket date from app_number notes
-        if ($completedStageKey === 'sanction') {
+        // When sanction completes, calculate expected docket date from app_number notes —
+        // unless a docket date already exists (an edit_docket_date override saved before
+        // Sanction must not be overwritten). A reset to sanction or earlier clears it.
+        if ($completedStageKey === 'sanction' && ! $loan->fresh()?->expected_docket_date) {
             $appNumberAssignment = $loan->stageAssignments()->where('stage_key', 'app_number')->first();
             if ($appNumberAssignment) {
                 $appNotes = $appNumberAssignment->getNotesData();

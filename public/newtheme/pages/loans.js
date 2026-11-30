@@ -32,7 +32,7 @@
             bucket: p.get("brk_bucket"),
             scope: p.get("brk_scope") || "own",
             user: p.get("brk_user") || "",
-            period: p.get("brk_period") || "month",
+            period: p.get("brk_period") || "pipeline",
             from: p.get("brk_from") || "",
             to: p.get("brk_to") || "",
         };
@@ -609,7 +609,13 @@
         var BRK_BUCKET = {
             sip: "SIP (decision pending)", query: "Query", sanctioned: "Sanctioned", hold: "Hold", withdrawn: "Withdrawn", rejected: "Rejected",
             not_initiated: "Not Initiated", under_process: "Under Process", completed: "Completed",
-            spill: "Spill (docket pending)", logged_in: "Logged In", entry: "Cheque / Transfer Entry", otc: "OTC Clearance",
+            spill: "Spill (docket pending)", logged_in: "Logged In", entry: "Awaiting OTC Clearance",
+            entry_settled: "Partially Completed", otc: "OTC Cleared", total: "Total Disbursed",
+            disbursed: "Disbursement", otc_cleared: "OTC Cleared", balance: "Balance to Disburse",
+        };
+        var BRK_PERIOD = {
+            pipeline: "Pipeline view", month: "Current month", last_month: "Last month",
+            quarter: "Current quarter", half: "Current half year", all: "All time",
         };
         var BRK_SCOPE = { own: "My data", branch: "My branch", all: "All data" };
 
@@ -642,7 +648,7 @@
 
         var dateText = (brk.from || brk.to)
             ? (brk.from || "…") + " → " + (brk.to || "…")
-            : (brk.period === "all" ? "All time" : "Last " + brk.period + " days");
+            : (BRK_PERIOD[brk.period] || brk.period);
 
         if (statsEl) {
             var note = document.createElement("div");

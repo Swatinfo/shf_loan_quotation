@@ -413,6 +413,53 @@ class LoanDetail extends Model
         return implode(' ', $parts);
     }
 
+    /**
+     * App Number stage notes, only once that stage is completed (empty otherwise).
+     *
+     * @return array<string, mixed>
+     */
+    protected function completedAppNumberNotes(): array
+    {
+        return $this->stageAssignments()
+            ->where('stage_key', 'app_number')
+            ->where('status', 'completed')
+            ->first()?->getNotesData() ?? [];
+    }
+
+    /**
+     * Whether a docket date has been entered for this loan — either the
+     * authoritative `expected_docket_date` (set when Sanction completes, or by an
+     * override) or the docket date / days-offset entered on the completed
+     * App Number stage. Gates the docket-date override.
+     */
+    public function hasDocketDateEntered(): bool
+    {
+        if ($this->expected_docket_date) {
+            return true;
+        }
+
+        $notes = $this->completedAppNumberNotes();
+
+        return ! empty($notes['custom_docket_date'])
+            || (! empty($notes['docket_days_offset']) && $notes['docket_days_offset'] !== '0');
+    }
+
+    /**
+     * The docket date currently in force as d/m/Y — `expected_docket_date`, else
+     * the App Number custom docket date. Null for an offset-only loan before
+     * Sanction (no concrete date yet).
+     */
+    public function currentDocketDateInput(): ?string
+    {
+        if ($this->expected_docket_date) {
+            return $this->expected_docket_date->format('d/m/Y');
+        }
+
+        $custom = $this->completedAppNumberNotes()['custom_docket_date'] ?? null;
+
+        return $custom ?: null;
+    }
+
     // Accessors
 
     public function getFormattedAmountAttribute(): string

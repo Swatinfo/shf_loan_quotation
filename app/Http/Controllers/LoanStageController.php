@@ -55,17 +55,14 @@ class LoanStageController extends Controller
             }
         }
 
-        // Docket-date override control: permission-gated, and only once the
-        // Sanction stage is complete (when expected_docket_date first exists).
-        $sanctionDone = $loan->stageAssignments()
-            ->where('stage_key', 'sanction')
-            ->where('status', 'completed')
-            ->exists();
+        // Docket-date override control: permission-gated, and only once a docket
+        // date has been entered (App Number date/offset or expected_docket_date).
+        $docketDateEntered = $loan->hasDocketDateEntered();
         $canEditDocketDate = auth()->user()->canEditLoanDocketDate($loan);
 
         $template = 'newtheme.loans.stages';
 
-        return view($template, compact('loan', 'mainStages', 'subStages', 'progress', 'allActiveUsers', 'stageRoleEligibility', 'skipAllowed', 'sanctionDone', 'canEditDocketDate') + ['pageKey' => 'loans']);
+        return view($template, compact('loan', 'mainStages', 'subStages', 'progress', 'allActiveUsers', 'stageRoleEligibility', 'skipAllowed', 'docketDateEntered', 'canEditDocketDate') + ['pageKey' => 'loans']);
     }
 
     /**

@@ -810,11 +810,15 @@
                 '<span class="sb-section-name">' +
                 escapeHtml(s.label) +
                 "</span>" +
-                '<span class="sb-section-sub">' +
-                Number(s.subtotalCount).toLocaleString("en-IN") +
-                " · ₹ " +
-                fmtAmt(s.subtotalAmount) +
-                "</span>" +
+                // Subtotal is null when the section's tiles overlap (Pipeline view
+                // Disbursement) — a sum would double count, so it's hidden.
+                (s.subtotalCount === null || s.subtotalCount === undefined
+                    ? ""
+                    : '<span class="sb-section-sub">' +
+                      Number(s.subtotalCount).toLocaleString("en-IN") +
+                      " · ₹ " +
+                      fmtAmt(s.subtotalAmount) +
+                      "</span>") +
                 "</button>" +
                 '<div class="sb-tiles">' +
                 s.buckets.map(tile).join("") +
@@ -860,7 +864,7 @@
 
         let inFlight = 0;
         function load() {
-            const period = periodSel.value || meta.defaultPeriod || "month";
+            const period = periodSel.value || meta.defaultPeriod || "pipeline";
             const custom = period === "custom";
             const from = custom ? toIso(fromEl.value) : "";
             const to = custom ? toIso(toEl.value) : "";

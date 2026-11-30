@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\DashboardController;
 use App\Models\Bank;
 use App\Models\Branch;
 use App\Models\DisbursementDetail;
@@ -75,6 +76,7 @@ class StageBreakdownTest extends TestCase
             'product_id' => $this->product->id,
             'created_by' => $owner->id,
             'assigned_advisor' => $owner->id,
+            'dme_user_id' => $owner->id, // "My data" = loans where the user is DME
         ], $overrides));
     }
 
@@ -175,7 +177,7 @@ class StageBreakdownTest extends TestCase
 
         $this->assign($this->makeLoan($owner, ['loan_amount' => 500000]), 'technical_valuation', 'rejected'); // rejected
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
 
         $this->assertSame(['count' => 1, 'amount' => 400000], $this->tile($b, 'technical', 'not_initiated'));
         $this->assertSame(['count' => 1, 'amount' => 100000], $this->tile($b, 'technical', 'under_process'));
@@ -205,7 +207,7 @@ class StageBreakdownTest extends TestCase
         $this->assign($l4, 'otc_clearance', 'completed');
         $this->entry($l4, 500000);
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
 
         $this->assertSame(['count' => 1, 'amount' => 1000000], $this->tile($b, 'disbursement', 'spill'));
         $this->assertSame(['count' => 1, 'amount' => 2000000], $this->tile($b, 'disbursement', 'logged_in'));
@@ -228,7 +230,7 @@ class StageBreakdownTest extends TestCase
         DisbursementEntry::create(['loan_id' => $loan->id, 'disbursement_detail_id' => $detail->id, 'amount' => 6000000,
             'disbursement_date' => now()->toDateString(), 'method' => 'cheque', 'otc_status' => 'pending', 'otc_handover_date' => null, 'is_active' => true]);
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
 
         // Awaiting OTC shows ONLY the still-pending money; the settled NEFT folds into
         // Partially Completed; Total Disbursed = all disbursed money (reconciles).
@@ -250,7 +252,7 @@ class StageBreakdownTest extends TestCase
         $this->assign($l5, 'sanction_decision', 'in_progress');
         $this->query($l5, 'sanction_decision', StageQuery::STATUS_PENDING);          // query beats sip
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
 
         $this->assertSame(1, $this->tile($b, 'sanction', 'sip')['count']);
         $this->assertSame(1, $this->tile($b, 'sanction', 'hold')['count']);
@@ -272,7 +274,7 @@ class StageBreakdownTest extends TestCase
         $this->assign($loan, 'disbursement', 'pending');
         $this->assign($loan, 'otc_clearance', 'pending');
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
 
         // Appears in the concurrent parallel sub-stages…
         $this->assertSame(1, $this->tile($b, 'sanction', 'sanctioned')['count']);
@@ -291,7 +293,7 @@ class StageBreakdownTest extends TestCase
         $this->assign($loan, 'technical_valuation', 'pending');
         $this->assign($loan, 'legal_verification', 'pending');
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
 
         $this->assertSame(0, $this->tile($b, 'technical', 'not_initiated')['count']);
         $this->assertSame(0, $this->tile($b, 'legal', 'not_initiated')['count']);
@@ -309,7 +311,7 @@ class StageBreakdownTest extends TestCase
         $this->assign($o, 'otc_clearance', 'completed');
         $this->entry($o, 600000);
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
         $entry = $this->tile($b, 'disbursement', 'entry');
         $otc = $this->tile($b, 'disbursement', 'otc');
         $total = $this->tile($b, 'disbursement', 'total');
@@ -336,7 +338,7 @@ class StageBreakdownTest extends TestCase
         $this->assign($settled, 'docket', 'completed');
         $this->entry($settled, 400000, null, 'cheque', 'cleared');
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
         $this->assertSame(['count' => 1, 'amount' => 300000], $this->tile($b, 'disbursement', 'entry'));
         $this->assertSame(['count' => 1, 'amount' => 400000], $this->tile($b, 'disbursement', 'entry_settled'));
         $this->assertSame(['count' => 2, 'amount' => 700000], $this->tile($b, 'disbursement', 'total'));
@@ -348,7 +350,7 @@ class StageBreakdownTest extends TestCase
         // At docket (in_progress), no sanctioned_amount yet → amount falls back to loan_amount.
         $this->assign($this->makeLoan($owner, ['loan_amount' => 650000, 'sanctioned_amount' => null, 'current_stage' => 'docket']), 'docket', 'in_progress');
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
         $this->assertSame(['count' => 1, 'amount' => 650000], $this->tile($b, 'disbursement', 'spill'));
     }
 
@@ -369,7 +371,7 @@ class StageBreakdownTest extends TestCase
         // A completed loan with NO tranches has no disbursed money → NOT in OTC.
         $this->makeLoan($owner, ['status' => 'completed']);
 
-        $b = $this->service->build($owner);
+        $b = $this->service->build($owner, 'month');
         $otc = $this->tile($b, 'disbursement', 'otc');
         $this->assertSame(2, $otc['count']);                 // only the two with tranches
         $this->assertSame(1000000, $otc['amount']);          // Σ in-window tranches (800k + 200k)
@@ -550,5 +552,270 @@ class StageBreakdownTest extends TestCase
         $selected = $this->service->build($bm->fresh('roles'), 'month', $member->id);
         $this->assertCount(1, $selected['blocks']);
         $this->assertStringContainsString('Selected', $selected['blocks'][0]['label']);
+    }
+
+    // ── DME scope / stage-correct hold & reject / Pipeline view (2026-11-21) ──
+
+    /**
+     * @return array<int,string>
+     */
+    private function sectionTileKeys(array $build, string $section): array
+    {
+        return collect(collect($build['blocks'][0]['sections'])->firstWhere('key', $section)['buckets'])->pluck('key')->all();
+    }
+
+    private function tranche(LoanDetail $loan, int $amount, string $disbursedOn, string $method, string $otc, ?string $settledOn, int $pf = 0): void
+    {
+        $detail = DisbursementDetail::firstOrCreate(
+            ['loan_id' => $loan->id],
+            ['disbursement_type' => $method, 'disbursement_date' => $disbursedOn, 'amount_disbursed' => 0, 'pf_amount' => $pf],
+        );
+        DisbursementEntry::create([
+            'loan_id' => $loan->id,
+            'disbursement_detail_id' => $detail->id,
+            'amount' => $amount,
+            'disbursement_date' => $disbursedOn,
+            'method' => $method,
+            'otc_status' => $otc,
+            'otc_handover_date' => $settledOn,
+            'is_active' => true,
+        ]);
+    }
+
+    public function test_default_period_is_pipeline_view_and_first_option(): void
+    {
+        $this->assertSame('pipeline', LoanPipelineBreakdownService::DEFAULT_PERIOD);
+        $owner = $this->makeUser();
+
+        $build = $this->service->build($owner);
+        $this->assertStringContainsString('Pipeline view', $build['range']['label']);
+
+        $meta = (new \ReflectionMethod(DashboardController::class, 'newthemeStageBreakdownMeta'))
+            ->invoke(app(DashboardController::class), $owner);
+        $this->assertSame(['value' => 'pipeline', 'label' => 'Pipeline view'], $meta['periods'][0]);
+        $this->assertSame('pipeline', $meta['defaultPeriod']);
+    }
+
+    public function test_my_data_is_loans_where_the_user_is_dme(): void
+    {
+        $owner = $this->makeUser();
+        $other = $this->makeUser();
+
+        // DME = owner, but created / advised by someone else → in owner's data.
+        $dmeLoan = $this->makeLoan($other, ['dme_user_id' => $owner->id]);
+        $this->assign($dmeLoan, 'technical_valuation', 'in_progress');
+
+        // Created + advised by owner with a stage task on owner, but DME = other → NOT owner's data.
+        $taskLoan = $this->makeLoan($owner, ['dme_user_id' => $other->id]);
+        $this->assign($taskLoan, 'technical_valuation', 'in_progress'); // assigned_to = owner
+
+        $this->assertSame(1, $this->tile($this->service->build($owner, 'all'), 'technical', 'under_process')['count']);
+        $this->assertSame([$dmeLoan->id], $this->service->loanIdsFor($owner, 'own', null, 'all', 'technical', 'under_process'));
+
+        // A manager picking a user sees that user's DME loans.
+        $admin = $this->makeUser('super_admin');
+        $selected = $this->service->build($admin, 'all', $other->id);
+        $this->assertStringContainsString('Selected', $selected['blocks'][0]['label']);
+        $this->assertSame(1, $this->tile($selected, 'technical', 'under_process')['count']); // only $taskLoan
+    }
+
+    public function test_hold_is_attributed_to_the_open_technical_or_legal_stage(): void
+    {
+        $owner = $this->makeUser();
+        $parallel = ['status' => 'on_hold', 'current_stage' => 'parallel_processing', 'status_changed_at' => now()];
+
+        // Technical open, legal done → Technical Hold (+ Legal Completed); not in Sanction.
+        $l1 = $this->makeLoan($owner, $parallel);
+        $this->assign($l1, 'sanction_decision', 'in_progress');
+        $this->assign($l1, 'technical_valuation', 'in_progress');
+        $this->assign($l1, 'legal_verification', 'completed');
+
+        // Both open → Technical Hold AND Legal Hold.
+        $l2 = $this->makeLoan($owner, $parallel);
+        $this->assign($l2, 'technical_valuation', 'pending');
+        $this->assign($l2, 'legal_verification', 'in_progress');
+
+        // Both finished → Sanction Hold.
+        $l3 = $this->makeLoan($owner, $parallel);
+        $this->assign($l3, 'technical_valuation', 'completed');
+        $this->assign($l3, 'legal_verification', 'completed');
+
+        // Held at another stage → Sanction Hold.
+        $this->makeLoan($owner, ['status' => 'on_hold', 'current_stage' => 'docket', 'status_changed_at' => now()]);
+
+        foreach (['all', 'pipeline'] as $period) {
+            $b = $this->service->build($owner, $period);
+            $this->assertSame(2, $this->tile($b, 'technical', 'hold')['count'], $period);
+            $this->assertSame(1, $this->tile($b, 'legal', 'hold')['count'], $period);
+            $this->assertSame(2, $this->tile($b, 'legal', 'completed')['count'], $period);
+            $this->assertSame(2, $this->tile($b, 'sanction', 'hold')['count'], $period);
+            $this->assertSame(0, $this->tile($b, 'sanction', 'sip')['count'], $period); // never falls back to SIP
+            $this->assertSame(0, $this->tile($b, 'technical', 'under_process')['count'], $period);
+            $this->assertSame(0, $this->tile($b, 'legal', 'under_process')['count'], $period);
+        }
+    }
+
+    public function test_rejection_is_attributed_by_rejected_stage(): void
+    {
+        $owner = $this->makeUser();
+        $rejected = ['status' => 'rejected', 'current_stage' => 'parallel_processing', 'rejected_at' => now()];
+
+        // Rejected at Sanction: the rejection also marks tech + legal rejected → Sanction only.
+        $r1 = $this->makeLoan($owner, $rejected + ['rejected_stage' => 'sanction_decision']);
+        $this->assign($r1, 'sanction_decision', 'rejected');
+        $this->assign($r1, 'technical_valuation', 'rejected');
+        $this->assign($r1, 'legal_verification', 'rejected');
+
+        // Rejected at Technical → Technical only.
+        $r2 = $this->makeLoan($owner, $rejected + ['rejected_stage' => 'technical_valuation']);
+        $this->assign($r2, 'sanction_decision', 'completed');
+        $this->assign($r2, 'technical_valuation', 'rejected');
+        $this->assign($r2, 'legal_verification', 'rejected');
+
+        foreach (['month', 'pipeline'] as $period) {
+            $b = $this->service->build($owner, $period);
+            $this->assertSame(1, $this->tile($b, 'sanction', 'rejected')['count'], $period);
+            $this->assertSame(0, $this->tile($b, 'sanction', 'sanctioned')['count'], $period);
+            $this->assertSame(1, $this->tile($b, 'technical', 'rejected')['count'], $period);
+            $this->assertSame(0, $this->tile($b, 'legal', 'rejected')['count'], $period);
+        }
+    }
+
+    public function test_cancelled_loans_are_sanction_withdrawn_and_leave_technical_legal_working_tiles(): void
+    {
+        $owner = $this->makeUser();
+        $cancelled = ['status' => 'cancelled', 'current_stage' => 'parallel_processing', 'status_changed_at' => now()];
+
+        $c1 = $this->makeLoan($owner, $cancelled);
+        $this->assign($c1, 'technical_valuation', 'in_progress');
+        $this->assign($c1, 'legal_verification', 'pending');
+        $this->query($c1, 'technical_valuation', StageQuery::STATUS_PENDING);
+
+        $c2 = $this->makeLoan($owner, $cancelled);
+        $this->assign($c2, 'technical_valuation', 'completed'); // a really completed stage still counts
+
+        foreach (['month', 'all', 'pipeline'] as $period) {
+            $b = $this->service->build($owner, $period);
+            $this->assertSame(2, $this->tile($b, 'sanction', 'withdrawn')['count'], $period);
+            foreach (['not_initiated', 'under_process', 'query', 'hold'] as $bucket) {
+                $this->assertSame(0, $this->tile($b, 'technical', $bucket)['count'], "$period/technical/$bucket");
+                $this->assertSame(0, $this->tile($b, 'legal', $bucket)['count'], "$period/legal/$bucket");
+            }
+            $this->assertSame(1, $this->tile($b, 'technical', 'completed')['count'], $period);
+        }
+    }
+
+    public function test_pipeline_view_windows_for_sanction_and_technical(): void
+    {
+        $owner = $this->makeUser();
+        $recentStart = now()->subMonthNoOverflow()->startOfMonth();
+        $tooOld = $recentStart->copy()->subDay();
+        $longAgo = now()->subMonths(6);
+
+        // Active states → all time.
+        $sip = $this->makeLoan($owner);
+        $this->assign($sip, 'sanction_decision', 'in_progress', $longAgo->toDateTimeString());
+        $done = $this->makeLoan($owner);
+        $this->assign($done, 'technical_valuation', 'completed', $longAgo->toDateTimeString(), $longAgo->toDateTimeString());
+
+        // Hold / Withdrawn / Rejected → previous month's start to today.
+        $this->makeLoan($owner, ['status' => 'on_hold', 'status_changed_at' => $recentStart]);
+        $this->makeLoan($owner, ['status' => 'on_hold', 'status_changed_at' => $tooOld]);
+        $this->makeLoan($owner, ['status' => 'cancelled', 'status_changed_at' => now()]);
+        $this->makeLoan($owner, ['status' => 'cancelled', 'status_changed_at' => $tooOld]);
+        $this->makeLoan($owner, ['status' => 'rejected', 'rejected_stage' => 'sanction_decision', 'rejected_at' => now()]);
+        $oldTechReject = $this->makeLoan($owner, ['status' => 'rejected', 'rejected_stage' => 'technical_valuation', 'rejected_at' => $tooOld, 'current_stage' => 'parallel_processing']);
+        $this->assign($oldTechReject, 'technical_valuation', 'rejected', $tooOld->toDateTimeString(), $tooOld->toDateTimeString());
+
+        $b = $this->service->build($owner, 'pipeline');
+        $this->assertSame(1, $this->tile($b, 'sanction', 'sip')['count']);
+        $this->assertSame(1, $this->tile($b, 'technical', 'completed')['count']);
+        $this->assertSame(1, $this->tile($b, 'sanction', 'hold')['count']);
+        $this->assertSame(1, $this->tile($b, 'sanction', 'withdrawn')['count']);
+        $this->assertSame(1, $this->tile($b, 'sanction', 'rejected')['count']);
+        $this->assertSame(0, $this->tile($b, 'technical', 'rejected')['count']);
+
+        // The single-window "month" period excludes the 6-month-old active loans.
+        $m = $this->service->build($owner, 'month');
+        $this->assertSame(0, $this->tile($m, 'sanction', 'sip')['count']);
+        $this->assertSame(0, $this->tile($m, 'technical', 'completed')['count']);
+    }
+
+    public function test_pipeline_view_technical_legal_completed_excludes_disbursed_loans(): void
+    {
+        $owner = $this->makeUser();
+        $stage = ['current_stage' => 'disbursement'];
+
+        $active = $this->makeLoan($owner, ['current_stage' => 'parallel_processing']);
+        $completed = $this->makeLoan($owner, ['status' => 'completed'] + $stage);
+        $partialDisbursed = $this->makeLoan($owner, ['status' => 'partial_disbursed'] + $stage);
+        $partialCompleted = $this->makeLoan($owner, ['status' => 'partial_completed'] + $stage);
+        $activeWithTranche = $this->makeLoan($owner, $stage);
+        $this->entry($activeWithTranche, 50000, null, 'cheque', 'cleared');
+
+        foreach ([$active, $completed, $partialDisbursed, $partialCompleted, $activeWithTranche] as $loan) {
+            $this->assign($loan, 'technical_valuation', 'completed');
+            $this->assign($loan, 'legal_verification', 'completed');
+        }
+
+        $b = $this->service->build($owner, 'pipeline');
+        foreach (['technical', 'legal'] as $section) {
+            $this->assertSame(1, $this->tile($b, $section, 'completed')['count'], $section);
+            $this->assertSame([$active->id], $this->service->loanIdsFor($owner, 'own', null, 'pipeline', $section, 'completed'), $section);
+        }
+
+        // Other periods still count every completed stage.
+        $m = $this->service->build($owner, 'month');
+        $this->assertSame(5, $this->tile($m, 'technical', 'completed')['count']);
+        $this->assertSame(5, $this->tile($m, 'legal', 'completed')['count']);
+    }
+
+    public function test_pipeline_view_disbursement_tiles(): void
+    {
+        $owner = $this->makeUser();
+        $today = now()->toDateString();
+        $lastMonth = now()->startOfMonth()->subDays(3)->toDateString();
+        $longAgo = now()->subMonths(3)->toDateString();
+
+        // Spill from long ago → all time.
+        $spill = $this->makeLoan($owner, ['sanctioned_amount' => 700000, 'current_stage' => 'docket']);
+        $this->assign($spill, 'docket', 'in_progress', now()->subMonths(6)->toDateTimeString());
+
+        // Partially disbursed: old pending cheque (first tranche, carries PF 10k) + NEFT today.
+        $partial = $this->makeLoan($owner, ['sanctioned_amount' => 1000000, 'status' => 'partial_disbursed', 'current_stage' => 'disbursement']);
+        $this->tranche($partial, 300000, $longAgo, 'cheque', 'pending', null, 10000);
+        $this->tranche($partial, 200000, $today, 'fund_transfer', 'skipped', $today);
+
+        // Completed: cheque disbursed last month, OTC cleared today.
+        $completed = $this->makeLoan($owner, ['sanctioned_amount' => 400000, 'status' => 'completed']);
+        $this->tranche($completed, 400000, $lastMonth, 'cheque', 'cleared', $today);
+
+        // Completed long ago → nothing in the month tiles.
+        $old = $this->makeLoan($owner, ['sanctioned_amount' => 900000, 'status' => 'completed']);
+        $this->tranche($old, 900000, $longAgo, 'fund_transfer', 'skipped', $longAgo);
+
+        $b = $this->service->build($owner, 'pipeline');
+
+        $this->assertSame(['spill', 'logged_in', 'disbursed', 'entry', 'otc_cleared', 'balance'], $this->sectionTileKeys($b, 'disbursement'));
+        $this->assertSame(['count' => 1, 'amount' => 700000], $this->tile($b, 'disbursement', 'spill'));
+        $this->assertSame(['count' => 1, 'amount' => 200000], $this->tile($b, 'disbursement', 'disbursed'));    // disbursement_date this month
+        $this->assertSame(['count' => 1, 'amount' => 310000], $this->tile($b, 'disbursement', 'entry'));        // pending cheque, any date (gross)
+        $this->assertSame(['count' => 2, 'amount' => 600000], $this->tile($b, 'disbursement', 'otc_cleared')); // settled this month
+        $this->assertSame(['count' => 1, 'amount' => 490000], $this->tile($b, 'disbursement', 'balance'));     // 10L − (5L + 10k PF)
+
+        // Overlapping tiles → Disbursement subtotal hidden; other sections keep theirs.
+        $sections = collect($b['blocks'][0]['sections'])->keyBy('key');
+        $this->assertNull($sections['disbursement']['subtotalCount']);
+        $this->assertNotNull($sections['technical']['subtotalCount']);
+
+        // Click-through returns exactly the tile's loans.
+        foreach (['spill', 'disbursed', 'entry', 'otc_cleared', 'balance'] as $bucket) {
+            $ids = $this->service->loanIdsFor($owner, 'own', null, 'pipeline', 'disbursement', $bucket);
+            $this->assertCount($this->tile($b, 'disbursement', $bucket)['count'], $ids, $bucket);
+        }
+        $this->assertSame([$partial->id], $this->service->loanIdsFor($owner, 'own', null, 'pipeline', 'disbursement', 'balance'));
+
+        // Other periods keep the classic tiles.
+        $this->assertContains('total', $this->sectionTileKeys($this->service->build($owner, 'month'), 'disbursement'));
     }
 }
